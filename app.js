@@ -3,6 +3,8 @@ const HAS_SUPABASE = Boolean(CONFIG.supabaseUrl && CONFIG.supabaseAnonKey);
 const DEMO_REQUESTS_KEY = 'avtohelp-demo-requests-v1';
 const DEMO_PROFILE_KEY = 'avtohelp-demo-profile-v1';
 const DEFAULT_CENTER = { lat: 48.0196, lng: 66.9237 };
+// Street-level view used whenever the driver selects or re-centres a location.
+const LOCATION_ZOOM = 17;
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -95,8 +97,16 @@ function updateSelectedLocation(lat, lng, pan = true) {
     }
     selectedMarker.setLatLng([selectedLocation.lat, selectedLocation.lng]);
     if (pan) {
-      map.panTo([selectedLocation.lat, selectedLocation.lng]);
-      if (map.getZoom() < 14) map.setZoom(15);
+      // Move and zoom in one operation. Separate panTo() + setZoom() calls can
+      // leave the map at the country-level zoom on some mobile browsers.
+      map.stop();
+      map.flyTo([selectedLocation.lat, selectedLocation.lng], LOCATION_ZOOM, {
+        animate: true,
+        duration: 1.15,
+        easeLinearity: 0.25
+      });
+      // The bottom sheet can change the map's visible dimensions on mobile.
+      window.setTimeout(() => map && map.invalidateSize({ pan: false }), 320);
     }
   }
   $('#map-subtitle').textContent = 'Место поломки отмечено';
