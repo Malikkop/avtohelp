@@ -128,3 +128,34 @@ body { min-height: 100dvh; overscroll-behavior: none; }
 
 /* Keep the driver sheet focused on the new request until there is something to manage. */
 .side-column:not(.provider-mode):not(.has-driver-requests) .requests-panel { display: none !important; }
+
+/* Floating Google-Maps-style GPS recenter control on the right side of the map. */
+.map-location-button {
+  position: absolute;
+  z-index: 700;
+  top: 88px;
+  right: 16px;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(30, 50, 65, .12);
+  border-radius: 50%;
+  background: #fff;
+  color: #3d566a;
+  box-shadow: 0 2px 8px rgba(20, 38, 54, .22);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform .16s ease, box-shadow .16s ease, color .16s ease;
+}
+.map-location-button svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.map-location-button .location-dot { fill: #2584d8; stroke: #2584d8; }
+.map-location-button:active { transform: scale(.94); }
+.map-location-button:focus-visible { outline: 3px solid rgba(37,132,216,.28); outline-offset: 2px; }
+.map-location-button:disabled { cursor: progress; opacity: .78; }
+.map-location-button.is-loading svg { animation: gps-pulse .9s ease-in-out infinite; }
+@keyframes gps-pulse { 50% { transform: scale(.82); opacity: .55; } }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+@media (max-width: 720px) {
+  .map-location-button { top: 86px; right: 14px; width: 46px; height: 46px; }
+}

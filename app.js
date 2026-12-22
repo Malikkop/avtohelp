@@ -4,7 +4,7 @@ const DEMO_REQUESTS_KEY = 'avtohelp-demo-requests-v1';
 const DEMO_PROFILE_KEY = 'avtohelp-demo-profile-v1';
 const DEFAULT_CENTER = { lat: 48.0196, lng: 66.9237 };
 // Street-level view used whenever the driver selects or re-centres a location.
-const LOCATION_ZOOM = 17;
+const LOCATION_ZOOM = 18;
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -543,33 +543,39 @@ function saveDemoProfile() {
   showToast('Демо-профиль сохранён на этом устройстве.');
 }
 
+function setLocateButtonLoading(isLoading) {
+  const button = $('#locate-button');
+  if (!button) return;
+  button.disabled = isLoading;
+  button.classList.toggle('is-loading', isLoading);
+  button.setAttribute('aria-busy', String(isLoading));
+  button.setAttribute('aria-label', isLoading ? 'Определяем местоположение' : 'Моё местоположение');
+  button.title = isLoading ? 'Определяем местоположение…' : 'Моё местоположение';
+}
+
 function locateUser(silent = false) {
   if (!navigator.geolocation) {
     if (!silent) showToast('Этот браузер не поддерживает GPS.');
     return;
   }
-  if (!silent) {
-    $('#locate-button').disabled = true;
-    $('#locate-button').textContent = 'Определяем…';
-  }
+  if (!silent) setLocateButtonLoading(true);
   navigator.geolocation.getCurrentPosition((position) => {
+    // Every tap requests a fresh GPS fix, then moves and zooms the map to it.
     updateSelectedLocation(position.coords.latitude, position.coords.longitude);
     if (!silent) {
-      $('#locate-button').disabled = false;
-      $('#locate-button').innerHTML = '<span>◎</span> Моё место';
-      showToast('Ваше местоположение отмечено.');
+      setLocateButtonLoading(false);
+      showToast('Карта обновлена по GPS.');
     }
   }, (error) => {
     if (!silent) {
-      $('#locate-button').disabled = false;
-      $('#locate-button').innerHTML = '<span>◎</span> Моё место';
+      setLocateButtonLoading(false);
       const message = error.code === 1 ? 'Разрешите доступ к местоположению в настройках браузера.' : 'Не удалось определить местоположение. Проверьте GPS и разрешения.';
       showToast(message);
     } else {
       $('#map-subtitle').textContent = 'Выберите место поломки на карте';
-      $('#location-prompt-text').textContent = 'GPS пока недоступен. Коснитесь карты, чтобы отметить точное место, или попробуйте определить местоположение ещё раз.';
+      $('#location-prompt-text').textContent = 'GPS пока недоступен. Коснитесь карты, чтобы отметить точное место, или нажмите кнопку геолокации справа, чтобы попробовать ещё раз.';
     }
-  }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 });
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 });
 }
 
 function wireEvents() {

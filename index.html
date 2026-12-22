@@ -10,7 +10,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -34,11 +34,18 @@
               <button class="role-tab is-active" data-role-view="driver" type="button">Водитель</button>
               <button class="role-tab" data-role-view="provider" type="button">Мастер</button>
             </div>
-            <button class="locate-button" id="locate-button" type="button"><span>◎</span><span class="locate-label">Моё место</span></button>
           </div>
         </div>
         <div class="map-wrap">
           <div id="map" aria-label="Карта местоположения и заявок"></div>
+          <button class="map-location-button" id="locate-button" type="button" aria-label="Моё местоположение" title="Моё местоположение">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="7.2"></circle>
+              <circle class="location-dot" cx="12" cy="12" r="2.4"></circle>
+              <path d="M12 1.6v3.1M12 19.3v3.1M1.6 12h3.1M19.3 12h3.1"></path>
+            </svg>
+            <span class="sr-only">Моё местоположение</span>
+          </button>
           <div id="map-notice" class="map-notice" hidden></div>
           <div class="map-legend"><span><i class="legend-dot you"></i> Вы</span><span><i class="legend-dot job"></i> Заявки</span></div>
         </div>
@@ -129,8 +136,8 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="config.js?v=4"></script>
-  <script type="module" src="app.js?v=4"></script>
+  <script src="config.js?v=5"></script>
+  <script type="module" src="app.js?v=5"></script>
   <script>
     if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
   </script>
