@@ -6,3 +6,125 @@
 @media(max-width:380px){.intro-row h1{font-size:34px}.specialty-option{gap:5px}.specialty-icon{width:23px;height:23px}.specialty-option small{font-size:6px}.specialty-option b{font-size:7px}.map-wrap{min-height:330px}}
 .profile-summary{display:flex;align-items:center;gap:10px;margin:16px 0}.avatar.large{width:42px;height:42px;font-size:16px}.profile-summary b,.profile-summary small{display:block}.profile-summary b{font-size:13px}.profile-summary small,.profile-phone{margin-top:4px;color:#83919b;font-size:9px}.profile-phone{margin-bottom:12px}
 .action-group{display:flex;gap:5px;justify-content:flex-end;flex-wrap:wrap}.action-group .small-action{white-space:nowrap}
+
+/* Map-first, Yandex-style bottom sheet layout */
+:root { --app-header-height: 76px; }
+html, body { width: 100%; height: 100%; overflow: hidden; }
+body { min-height: 100dvh; overscroll-behavior: none; }
+.topbar {
+  position: fixed; z-index: 1000; top: 0; left: 0; right: 0;
+  height: var(--app-header-height); padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
+}
+.app-shell { width: 100%; max-width: none; height: 100%; margin: 0; padding: 0; }
+.workspace { display: block; width: 100%; height: 100%; }
+.map-card {
+  position: fixed; z-index: 1; top: var(--app-header-height); right: 0; bottom: 0; left: 0;
+  border: 0; border-radius: 0; box-shadow: none; overflow: hidden;
+}
+.map-toolbar {
+  position: absolute; z-index: 600; top: 0; left: 0; right: 0;
+  height: 64px; padding: 0 18px; background: rgba(255,255,255,.97);
+  backdrop-filter: blur(12px);
+}
+.map-toolbar-actions { display: flex; align-items: center; gap: 10px; }
+.compact-role-switch { margin: 0; padding: 3px; gap: 2px; border-radius: 10px; background: #eef2f4; }
+.compact-role-switch .role-tab { padding: 8px 11px; border-radius: 8px; font-size: 10px; white-space: nowrap; }
+.locate-button { min-height: 36px; padding: 7px 10px; font-size: 9px; white-space: nowrap; }
+.map-wrap { position: absolute; top: 64px; left: 0; right: 0; bottom: 0; height: auto; min-height: 0; max-height: none; }
+.map-wrap #map { touch-action: pan-x pan-y; }
+.map-footer, .map-legend, .page-footer { display: none !important; }
+.map-notice { top: 12px; }
+.side-column {
+  position: fixed; z-index: 850; left: 50%; bottom: 0; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 0; width: min(520px, calc(100vw - 24px));
+  max-height: min(74dvh, 720px); overflow-x: hidden; overflow-y: auto;
+  padding: 0 0 env(safe-area-inset-bottom); border-radius: 23px 23px 0 0;
+  box-shadow: 0 -10px 38px rgba(13,27,42,.16); overscroll-behavior: contain;
+  scrollbar-width: none; transition: max-height .24s ease;
+}
+.side-column::-webkit-scrollbar { display: none; }
+.side-column .panel { flex: 0 0 auto; width: 100%; margin: 0; border-radius: 0; border-left: 0; border-right: 0; box-shadow: none; }
+.side-column .create-panel { padding: 10px 20px 20px; border: 0; border-radius: 23px 23px 0 0; }
+.side-column .provider-panel { padding: 20px; border: 0; border-radius: 23px 23px 0 0; }
+.side-column .requests-panel { padding: 16px 20px 18px; border-top: 1px solid #edf0f2; }
+.sheet-grabber { display: flex; justify-content: center; align-items: center; height: 17px; margin: -2px 0 7px; cursor: grab; }
+.sheet-grabber span { width: 38px; height: 4px; border-radius: 8px; background: #d7dfe3; }
+.sheet-title-row { position: sticky; z-index: 2; top: -10px; padding: 7px 0 11px; margin: 0 0 4px; background: #fff; }
+.sheet-title-row .eyebrow { margin-bottom: 5px; font-size: 8px; }
+.sheet-title-row h2 { font-size: 18px; }
+.sheet-title-row small { display: block; margin-top: 4px; color: #8795a2; font-size: 9px; line-height: 1.4; }
+.sheet-toggle { width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center; border: 1px solid #e4eaed; border-radius: 50%; background: #f8fafb; color: #607383; font-size: 22px; }
+.location-step { display: grid; grid-template-columns: 38px minmax(0,1fr); gap: 8px 11px; align-items: center; padding: 8px 0 3px; }
+.location-step-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; background: #eaf5f0; color: var(--green); font-size: 23px; }
+.location-step-copy b, .location-step-copy span { display: block; }
+.location-step-copy b { font-size: 11px; }
+.location-step-copy span { margin-top: 3px; color: #83919c; font-size: 9px; line-height: 1.45; }
+.location-start { grid-column: 1 / -1; min-height: 43px; margin-top: 5px; font-size: 10px; }
+.create-panel .field-label { margin: 10px 0 6px; }
+.create-panel .textarea { min-height: 66px; }
+.create-panel .location-confirm { margin: 12px 0 11px; }
+.create-panel .form-footnote { margin-top: 7px; }
+.side-column.sheet-collapsed { max-height: 86px; overflow: hidden; }
+.side-column.sheet-collapsed .location-step,
+.side-column.sheet-collapsed #request-form,
+.side-column.sheet-collapsed .provider-panel,
+.side-column.sheet-collapsed .requests-panel { display: none !important; }
+.side-column.sheet-collapsed .create-panel { padding-bottom: 9px; }
+.side-column.sheet-collapsed .sheet-title-row { margin-bottom: 0; padding-bottom: 1px; }
+.side-column.sheet-collapsed .sheet-title-row small,
+.side-column.sheet-collapsed .sheet-title-row .eyebrow { display: none; }
+.side-column.sheet-collapsed .sheet-title-row h2 { font-size: 14px; }
+.toast { bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 2200; }
+.modal-backdrop { z-index: 3000; }
+@media (max-width: 720px) {
+  :root { --app-header-height: calc(63px + env(safe-area-inset-top)); }
+  .topbar { height: var(--app-header-height); padding-top: env(safe-area-inset-top); padding-left: 13px; padding-right: 13px; }
+  .brand { font-size: 14px; }
+  .brand-mark { width: 32px; height: 32px; }
+  .account-button { height: 36px; padding-right: 8px; gap: 6px; font-size: 9px; }
+  .account-button .avatar { width: 25px; height: 25px; }
+  .connection-pill { display: none; }
+  .map-toolbar { height: 58px; padding: 0 12px; }
+  .map-heading { gap: 8px; }
+  .map-heading b { font-size: 11px; }
+  .map-heading small { font-size: 8px; }
+  .map-toolbar-actions { gap: 6px; }
+  .compact-role-switch .role-tab { padding: 8px 8px; font-size: 9px; }
+  .locate-button { width: 35px; min-width: 35px; height: 35px; padding: 0; display: grid; place-items: center; }
+  .locate-button > span:first-child { margin: 0; font-size: 17px; }
+  .locate-label { display: none; }
+  .map-wrap { top: 58px; }
+  .side-column { width: 100%; max-height: min(76dvh, 690px); border-radius: 22px 22px 0 0; }
+  .side-column .create-panel { padding: 8px 16px calc(14px + env(safe-area-inset-bottom)); }
+  .side-column .provider-panel { padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+  .side-column .requests-panel { padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .sheet-grabber { height: 15px; margin-bottom: 5px; }
+  .sheet-title-row { padding-bottom: 9px; }
+  .sheet-title-row h2 { font-size: 17px; }
+  .location-step { padding-top: 6px; }
+  .specialty-options { grid-template-columns: 1fr 1fr; }
+  .specialty-option { padding: 9px 7px; gap: 6px; }
+  .specialty-option b { font-size: 8px; }
+  .specialty-option small { font-size: 7px; }
+  .text-input { padding: 10px 11px; font-size: 11px; }
+  .create-panel .textarea { min-height: 58px; }
+  .side-column.sheet-collapsed { max-height: calc(82px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 380px) {
+  .brand small { font-size: 6px; }
+  .brand { gap: 7px; }
+  .map-heading small { max-width: 115px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .compact-role-switch .role-tab { padding: 7px 6px; }
+  .side-column .create-panel { padding-left: 13px; padding-right: 13px; }
+}
+@media (max-height: 700px) {
+  .side-column { max-height: 78dvh; }
+  .side-column .create-panel { padding-top: 7px; }
+  .sheet-grabber { height: 12px; margin-bottom: 3px; }
+  .create-panel .field-label { margin-top: 7px; }
+  .create-panel .textarea { min-height: 52px; }
+}
+
+/* Keep the driver sheet focused on the new request until there is something to manage. */
+.side-column:not(.provider-mode):not(.has-driver-requests) .requests-panel { display: none !important; }

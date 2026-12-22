@@ -1,6 +1,5 @@
 const CONFIG = window.APP_CONFIG || {};
 const HAS_SUPABASE = Boolean(CONFIG.supabaseUrl && CONFIG.supabaseAnonKey);
-const HAS_GOOGLE_MAPS = Boolean(CONFIG.googleMapsApiKey);
 const DEMO_REQUESTS_KEY = 'avtohelp-demo-requests-v1';
 const DEMO_PROFILE_KEY = 'avtohelp-demo-profile-v1';
 const DEFAULT_CENTER = { lat: 48.0196, lng: 66.9237 };
@@ -46,20 +45,46 @@ function setNotice(message, show = true) {
   notice.hidden = !show;
 }
 
+function collapseSheet() {
+  const column = $('.side-column');
+  if (column) column.classList.add('sheet-collapsed');
+  const toggle = $('#sheet-toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-label', 'Развернуть панель');
+    toggle.textContent = '⌃';
+  }
+  if (map) setTimeout(() => map.invalidateSize(), 260);
+}
+
+function expandSheet() {
+  const column = $('.side-column');
+  if (column) column.classList.remove('sheet-collapsed');
+  const toggle = $('#sheet-toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', 'true');
+    toggle.setAttribute('aria-label', 'Свернуть панель');
+    toggle.textContent = '⌄';
+  }
+}
+
+function syncLocationStep() {
+  const hasLocation = Boolean(selectedLocation);
+  $('#location-step').hidden = hasLocation;
+  $('#request-form').hidden = !hasLocation;
+  $('#sheet-eyebrow').textContent = hasLocation ? 'ШАГ 2 ИЗ 2 · ДЕТАЛИ ПОЛОМКИ' : 'ШАГ 1 ИЗ 2 · МЕСТОПОЛОЖЕНИЕ';
+  $('#sheet-title').textContent = hasLocation ? 'Оформить заявку' : 'Где находится автомобиль?';
+  $('#sheet-subtitle').textContent = hasLocation ? 'Укажите специалиста и опишите, что произошло.' : 'Определяем ваше местоположение или выберите точку на карте.';
+  if (hasLocation) expandSheet();
+}
+
 function updateSelectedLocation(lat, lng, pan = true) {
   selectedLocation = { lat: Number(lat), lng: Number(lng) };
   const readable = `${selectedLocation.lat.toFixed(5)}, ${selectedLocation.lng.toFixed(5)}`;
   $('#coordinates-label').textContent = `Выбрано: ${readable}`;
   $('#form-location').textContent = readable;
 
-  if (mapType === 'google' && map) {
-    if (!selectedMarker) {
-      selectedMarker = new google.maps.Marker({ map, draggable: true, title: 'Место поломки', icon: { path: google.maps.SymbolPath.BACKWARD_CLOSED_ARROW, scale: 6, fillColor: '#2478c5', fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 2 } });
-      selectedMarker.addListener('dragend', (event) => updateSelectedLocation(event.latLng.lat(), event.latLng.lng(), false));
-    }
-    selectedMarker.setPosition(selectedLocation);
-    if (pan) map.panTo(selectedLocation);
-  } else if (mapType === 'leaflet' && map) {
+  if (mapType === 'leaflet' && map) {
     if (!selectedMarker) {
       selectedMarker = L.marker([selectedLocation.lat, selectedLocation.lng], { draggable: true }).addTo(map);
       selectedMarker.bindPopup('Место поломки');
@@ -69,82 +94,39 @@ function updateSelectedLocation(lat, lng, pan = true) {
       });
     }
     selectedMarker.setLatLng([selectedLocation.lat, selectedLocation.lng]);
-    if (pan) map.panTo([selectedLocation.lat, selectedLocation.lng]);
+    if (pan) {
+      map.panTo([selectedLocation.lat, selectedLocation.lng]);
+      if (map.getZoom() < 14) map.setZoom(15);
+    }
   }
-}
-
-function googleMapsLoaded() {
-  return new Promise((resolve, reject) => {
-    if (window.google?.maps) return resolve();
-    const callbackName = '__avtoHelpGoogleReady';
-    const timeout = setTimeout(() => reject(new Error('Google Maps не загрузилась. Проверьте API-ключ и ограничения ключа.')), 12000);
-    window[callbackName] = () => { clearTimeout(timeout); resolve(); };
-    const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(CONFIG.googleMapsApiKey)}&callback=${callbackName}&language=ru&region=KZ`;
-    script.async = true;
-    script.defer = true;
-    script.onerror = () => { clearTimeout(timeout); reject(new Error('Не удалось загрузить Google Maps.')); };
-    document.head.appendChild(script);
-  });
+  $('#map-subtitle').textContent = 'Место поломки отмечено';
+  syncLocationStep();
 }
 
 function addMapClickHandler() {
-  if (mapType === 'google') {
-    map.addListener('click', (event) => updateSelectedLocation(event.latLng.lat(), event.latLng.lng()));
-  } else if (mapType === 'leaflet') {
-    map.on('click', (event) => updateSelectedLocation(event.latlng.lat, event.latlng.lng));
-  }
+  map.on('click', (event) => updateSelectedLocation(event.latlng.lat, event.latlng.lng));
 }
 
 async function initializeMap() {
   const element = $('#map');
-  if (HAS_GOOGLE_MAPS) {
-    try {
-      await googleMapsLoaded();
-      map = new google.maps.Map(element, {
-        center: DEFAULT_CENTER,
-        zoom: 5,
-        mapTypeControl: false,
-        streetViewControl: false,
-        fullscreenControl: true,
-        clickableIcons: false,
-        mapId: undefined
-      });
-      mapType = 'google';
-      addMapClickHandler();
-      setNotice('Google Карта подключена. Нажмите на карту, чтобы отметить поломку.');
-      setTimeout(() => setNotice('', false), 4200);
-      renderRequestMarkers();
-      return;
-    } catch (error) {
-      console.warn(error);
-      setNotice(`${error.message} Временно показывается OpenStreetMap.`);
-      setTimeout(() => setNotice('', false), 7000);
-    }
-  } else {
-    setNotice('Демо-карта OpenStreetMap. Для Google Maps добавьте API-ключ в config.js.');
-    setTimeout(() => setNotice('', false), 6000);
-  }
-
   if (!window.L) {
     setNotice('Не удалось загрузить карту. Проверьте подключение к интернету.');
     return;
   }
-  map = L.map(element, { zoomControl: true }).setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], 5);
+  map = L.map(element, { zoomControl: false }).setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], 5);
   mapType = 'leaflet';
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; OpenStreetMap'
   }).addTo(map);
+  L.control.zoom({ position: 'topright' }).addTo(map);
   addMapClickHandler();
   renderRequestMarkers();
+  setTimeout(() => map.invalidateSize(), 120);
 }
 
 function clearRequestMarkers() {
-  requestMarkers.forEach((marker) => {
-    if (mapType === 'google') marker.setMap(null);
-    else if (mapType === 'leaflet') map.removeLayer(marker);
-  });
+  requestMarkers.forEach((marker) => map.removeLayer(marker));
   requestMarkers = [];
 }
 
@@ -154,30 +136,18 @@ function renderRequestMarkers() {
   const visible = requests.filter((request) => ['open', 'accepted', 'on_the_way'].includes(request.status));
   visible.forEach((request) => {
     if (!Number.isFinite(Number(request.latitude)) || !Number.isFinite(Number(request.longitude))) return;
-    const position = { lat: Number(request.latitude), lng: Number(request.longitude) };
+    const position = [Number(request.latitude), Number(request.longitude)];
     const title = `${specialtyName(request.specialty)} · ${request.vehicle || 'Автомобиль'}`;
     const description = escapeHtml((request.description || '').slice(0, 120));
-    if (mapType === 'google') {
-      const marker = new google.maps.Marker({
-        map,
-        position,
-        title,
-        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: request.status === 'open' ? '#f0a928' : '#16856b', fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 2 }
-      });
-      const popup = new google.maps.InfoWindow({ content: `<div style="min-width:140px"><b>${escapeHtml(title)}</b><p style="margin:5px 0 0;color:#647785">${description}</p></div>` });
-      marker.addListener('click', () => popup.open({ map, anchor: marker }));
-      requestMarkers.push(marker);
-    } else {
-      const marker = L.circleMarker([position.lat, position.lng], {
-        radius: 8,
-        color: '#ffffff',
-        weight: 2,
-        fillColor: request.status === 'open' ? '#f0a928' : '#16856b',
-        fillOpacity: 1
-      }).addTo(map);
-      marker.bindPopup(`<b>${escapeHtml(title)}</b><p>${description}</p>`);
-      requestMarkers.push(marker);
-    }
+    const marker = L.circleMarker(position, {
+      radius: 8,
+      color: '#ffffff',
+      weight: 2,
+      fillColor: request.status === 'open' ? '#f0a928' : '#16856b',
+      fillOpacity: 1
+    }).addTo(map);
+    marker.bindPopup(`<b>${escapeHtml(title)}</b><p>${description}</p>`);
+    requestMarkers.push(marker);
   });
 }
 
@@ -210,6 +180,8 @@ function setRoleView(view) {
   $('#provider-panel').hidden = view !== 'provider';
   $('#map-subtitle').textContent = view === 'driver' ? 'Выберите место поломки' : 'Открытые заявки специалистов';
   $('#requests-title').textContent = view === 'driver' ? 'Последние заявки' : 'Доступные заказы';
+  if (view === 'provider') expandSheet();
+  setTimeout(() => map?.invalidateSize(), 180);
   if (!HAS_SUPABASE && currentUser) {
     const nextRole = view === 'driver' ? 'driver' : (currentUser.role === 'electrician' ? 'electrician' : 'mechanic');
     if (currentUser.role !== nextRole) currentUser.id = `demo-${nextRole}`;
@@ -292,6 +264,11 @@ function getRequestCard(request) {
 function renderRequests() {
   const list = $('#requests-list');
   let visible = requests.filter((request) => request.status !== 'cancelled');
+  const sheet = $('.side-column');
+  if (sheet) {
+    sheet.classList.toggle('provider-mode', roleView === 'provider');
+    sheet.classList.toggle('has-driver-requests', roleView === 'driver' && visible.length > 0);
+  }
   if (roleView === 'provider') {
     visible = visible.filter((request) => activeFilter === 'all' || request.specialty === activeFilter);
     visible = visible.filter((request) => request.status !== 'completed');
@@ -356,10 +333,7 @@ async function createRequest(event) {
   $('#description-count').textContent = '0 / 700';
   await loadRequests();
   showToast('Заявка опубликована. Мастера увидят её на карте.');
-  if (map && selectedLocation) {
-    if (mapType === 'google') map.panTo(selectedLocation);
-    else map.panTo([selectedLocation.lat, selectedLocation.lng]);
-  }
+  if (map && selectedLocation) map.panTo([selectedLocation.lat, selectedLocation.lng]);
 }
 
 async function acceptRequest(id) {
@@ -582,7 +556,8 @@ function locateUser(silent = false) {
       const message = error.code === 1 ? 'Разрешите доступ к местоположению в настройках браузера.' : 'Не удалось определить местоположение. Проверьте GPS и разрешения.';
       showToast(message);
     } else {
-      $('#map-subtitle').textContent = 'Разрешите GPS или отметьте место вручную';
+      $('#map-subtitle').textContent = 'Выберите место поломки на карте';
+      $('#location-prompt-text').textContent = 'GPS пока недоступен. Коснитесь карты, чтобы отметить точное место, или попробуйте определить местоположение ещё раз.';
     }
   }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 });
 }
@@ -593,7 +568,15 @@ function wireEvents() {
   $('#account-modal').addEventListener('click', (event) => { if (event.target === $('#account-modal')) closeAccount(); });
   $('#request-form').addEventListener('submit', createRequest);
   $('#locate-button').addEventListener('click', locateUser);
-  $('#choose-location').addEventListener('click', () => { $('#map').scrollIntoView({ behavior: 'smooth', block: 'center' }); showToast('Нажмите на карту, чтобы поставить метку.'); });
+  $('#choose-location').addEventListener('click', () => { collapseSheet(); showToast('Коснитесь карты или передвиньте метку в нужное место.'); });
+  $('#location-start').addEventListener('click', () => locateUser(false));
+  $('#sheet-toggle').addEventListener('click', () => {
+    const collapsed = $('.side-column').classList.toggle('sheet-collapsed');
+    $('#sheet-toggle').setAttribute('aria-expanded', String(!collapsed));
+    $('#sheet-toggle').setAttribute('aria-label', collapsed ? 'Развернуть панель' : 'Свернуть панель');
+    $('#sheet-toggle').textContent = collapsed ? '⌃' : '⌄';
+    if (!collapsed && map) setTimeout(() => map.invalidateSize(), 260);
+  });
   $('#description').addEventListener('input', (event) => { $('#description-count').textContent = `${event.target.value.length} / 700`; });
   $$('.role-tab').forEach((button) => button.addEventListener('click', () => setRoleView(button.dataset.roleView)));
   $$('.filter-chip').forEach((button) => button.addEventListener('click', () => {
@@ -655,6 +638,7 @@ async function initializeBackend() {
 
 async function main() {
   wireEvents();
+  syncLocationStep();
   await initializeBackend();
   await initializeMap();
   await loadRequests();

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'avto-help-shell-v1';
+const CACHE_NAME = 'avto-help-shell-v2';
 const APP_SHELL = ['./', './index.html', './styles.css', './app.js', './config.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './apple-touch-icon.png'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));

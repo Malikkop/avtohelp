@@ -25,23 +25,17 @@
   </header>
 
   <main id="top" class="app-shell">
-    <section class="intro-row">
-      <div>
-        <p class="eyebrow">КОГДА ДОРОГА НЕ ПО ПЛАНУ</p>
-        <h1>Помощь рядом.<br /><span>Прямо на карте.</span></h1>
-        <p class="intro-copy">Отметьте место поломки и найдите специалиста, который сможет приехать.</p>
-      </div>
-      <div class="role-switch" role="group" aria-label="Режим работы">
-        <button class="role-tab is-active" data-role-view="driver" type="button"><span>＋</span> Я водитель</button>
-        <button class="role-tab" data-role-view="provider" type="button"><span>⚙</span> Я мастер</button>
-      </div>
-    </section>
-
     <section class="workspace">
       <div class="map-card">
         <div class="map-toolbar">
-          <div class="map-heading"><span class="live-dot"></span><div><b>Карта заявок</b><small id="map-subtitle">Выберите место поломки</small></div></div>
-          <button class="locate-button" id="locate-button" type="button"><span>◎</span> Моё место</button>
+          <div class="map-heading"><span class="live-dot"></span><div><b>AVTO HELP</b><small id="map-subtitle">Определяем ваше местоположение…</small></div></div>
+          <div class="map-toolbar-actions">
+            <div class="role-switch compact-role-switch" role="group" aria-label="Режим работы">
+              <button class="role-tab is-active" data-role-view="driver" type="button">Водитель</button>
+              <button class="role-tab" data-role-view="provider" type="button">Мастер</button>
+            </div>
+            <button class="locate-button" id="locate-button" type="button"><span>◎</span><span class="locate-label">Моё место</span></button>
+          </div>
         </div>
         <div class="map-wrap">
           <div id="map" aria-label="Карта местоположения и заявок"></div>
@@ -53,8 +47,17 @@
 
       <aside class="side-column">
         <section class="panel create-panel" id="create-panel">
-          <div class="panel-title-row"><div><p class="eyebrow">ШАГ 1 ИЗ 2</p><h2>Создать заявку</h2></div><span class="step-bubble">01</span></div>
-          <form id="request-form">
+          <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+          <div class="panel-title-row sheet-title-row">
+            <div><p class="eyebrow" id="sheet-eyebrow">ШАГ 1 ИЗ 2 · МЕСТОПОЛОЖЕНИЕ</p><h2 id="sheet-title">Где находится автомобиль?</h2><small id="sheet-subtitle">Определяем ваше местоположение или выберите точку на карте.</small></div>
+            <button class="sheet-toggle" id="sheet-toggle" type="button" aria-label="Свернуть панель" aria-expanded="true">⌄</button>
+          </div>
+          <div class="location-step" id="location-step">
+            <div class="location-step-icon">⌖</div>
+            <div class="location-step-copy"><b>Отметьте место поломки</b><span id="location-prompt-text">Разрешите доступ к GPS или коснитесь нужного места на карте.</span></div>
+            <button class="primary-button location-start" id="location-start" type="button"><span>Определить моё место</span><span class="button-arrow">◎</span></button>
+          </div>
+          <form id="request-form" hidden>
             <label class="field-label" for="specialty">Кто нужен?</label>
             <div class="specialty-options">
               <label class="specialty-option"><input type="radio" name="specialty" value="mechanic" checked /><span class="specialty-icon">🔧</span><span><b>Автомеханик</b><small>Двигатель, ходовая и другое</small></span><i class="radio-mark"></i></label>
@@ -84,7 +87,6 @@
         </section>
       </aside>
     </section>
-    <footer class="page-footer"><span>AVTO HELP <b>·</b> Концепт сервиса помощи на дороге</span><span>Не экстренная служба. При угрозе жизни звоните 112.</span></footer>
   </main>
 
   <div class="modal-backdrop" id="account-modal" hidden>
