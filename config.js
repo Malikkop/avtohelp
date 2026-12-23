@@ -5,6 +5,6 @@
  * Не размещайте здесь service_role key — он секретный и не должен попадать в браузер.
  */
 window.APP_CONFIG = {
-  supabaseUrl: "",
-  supabaseAnonKey: ""
+  supabaseUrl: "https://ykiidrafwopgomasxfuq.supabase.co",
+  supabaseAnonKey: "sb_publishable_lvvuIWJCqn0ckMxxgXtPjA_sEp195Jo"
 };
