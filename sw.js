@@ -1,10 +1,10 @@
-const CACHE_NAME = 'avto-help-shell-v6';
+const CACHE_NAME = 'avto-help-shell-v7';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=6',
-  './app.js?v=6',
-  './config.js?v=6',
+  './styles.css?v=7',
+  './app.js?v=7',
+  './config.js?v=7',
   './manifest.webmanifest',
   './icon.svg',
   './icon-192.png',
@@ -34,6 +34,8 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Admin pages need a current connection, never cached administrator UI.
+  if (/\/(?:admin\.html|admin\.js|admin\.css)$/.test(url.pathname)) return;
 
   const isAppFile = /\/(?:index\.html|styles\.css|app\.js|config\.js|manifest\.webmanifest)$/.test(url.pathname)
     || url.pathname.endsWith('/');

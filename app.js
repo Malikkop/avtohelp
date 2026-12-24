@@ -194,6 +194,8 @@ function getDemoProfile() {
 }
 
 function renderAccount() {
+  const adminEntry = $('#admin-entry');
+  if (adminEntry && (!session || !currentUser)) adminEntry.hidden = true;
   const name = currentUser?.full_name || 'Гость';
   $('#account-label').textContent = name.length > 16 ? `${name.slice(0, 15)}…` : name;
   $('#avatar').textContent = name.trim().charAt(0).toUpperCase() || 'Г';
@@ -201,7 +203,7 @@ function renderAccount() {
   $('#profile-name').textContent = name;
   $('#profile-role').textContent = roleName(currentUser?.role || 'driver');
   $('#profile-phone').textContent = currentUser?.phone || 'Телефон не указан';
-  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v6' : 'Демо-режим · v6';
+  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v7' : 'Демо-режим · v7';
   $('#connection-pill i').style.background = HAS_SUPABASE ? '#53c49e' : '#f4b942';
 }
 
@@ -279,10 +281,36 @@ async function loadRequests({ quiet = false } = {}) {
   finally { if (requestLoadTask === work) requestLoadTask = null; }
 }
 
+let privilegeRefreshTask = null;
+async function refreshPrivileges() {
+  if (!HAS_SUPABASE || !supabase || !session || !currentUser || privilegeRefreshTask) return;
+  const identity = requestIdentityVersion;
+  const user = currentUser;
+  const task = (async () => {
+    try {
+      const {data, error} = await supabase.rpc('admin_role');
+      if (identity !== requestIdentityVersion) return;
+      const adminEntry = $('#admin-entry');
+      if (adminEntry) adminEntry.hidden = Boolean(error || !['owner', 'admin'].includes(data));
+      if (['mechanic','electrician'].includes(user.role)) {
+        const result = await supabase.from('profiles').select('is_approved').eq('id',user.id).maybeSingle();
+        if (identity !== requestIdentityVersion || currentUser?.id !== user.id) return;
+        if (!result.error && result.data && currentUser.is_approved !== result.data.is_approved) {
+          currentUser.is_approved = result.data.is_approved;
+          updateProviderNotice();
+          renderRequests();
+        }
+      }
+    } catch (error) { console.warn('Privilege refresh:', error); }
+  })();
+  privilegeRefreshTask = task;
+  try { await task; } finally { if (privilegeRefreshTask === task) privilegeRefreshTask = null; }
+}
 function refreshVisibleRequests() {
   if (!HAS_SUPABASE || !supabase || !session || !currentUser ||
       document.hidden || navigator.onLine === false || requestActionBusy) return;
   void loadRequests({ quiet: true });
+  void refreshPrivileges();
 }
 
 function startRequestRefresh() {
@@ -509,6 +537,7 @@ async function loadProfile(user) {
   };
   renderAccount();
   setRoleView(currentUser.role === 'driver' ? 'driver' : 'provider');
+  void refreshPrivileges();
 }
 
 function openAccount() {
