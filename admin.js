@@ -114,11 +114,26 @@ function renderOrders(rows){
       const popup=el('div'); popup.append(el('b',r.vehicle),el('p',r.description)); marker.bindPopup(popup);
       actions.append(action('На карте','secondary',async()=>{map.setView([lat,lng],16);marker.openPopup(); $('admin-map').scrollIntoView({behavior:'smooth'}); return false;}));
     }
+    const history=el('div',null,'card'); history.hidden=true;
+    actions.append(action('История мастеров','secondary',async()=>{
+      if(!history.hidden){history.hidden=true;history.replaceChildren();return false;}
+      const identity=generation;
+      const events=await rpc('admin_request_history',{p_request_id:r.request_id});
+      if(identity!==generation||!access)return false;
+      history.replaceChildren(el('h3','История предложений'));
+      const labels={accepted:'Принял заказ',declined:'Отказался',not_agreed:'Не договорились — вернул заказ'};
+      for(const e of events||[]){
+        const d=new Date(e.created_at);
+        history.append(el('p',e.master_name+' · '+(labels[e.action]||e.action)+' · '+(isNaN(d.getTime())?'':d.toLocaleString('ru-RU')),'meta'));
+      }
+      if(!events?.length)history.append(el('p','Пока нет действий после перехода на v8.','meta'));
+      history.hidden=false;return false;
+    }));
     if(r.status!=='cancelled')actions.append(action('Удалить с карты','danger',async()=>{
       if(!confirm('Скрыть эту заявку из карты и списка пользователей? Данные останутся в истории администратора.'))return false;
       await rpc('admin_remove_request',{p_request_id:r.request_id});
     }));
-    if(actions.children.length)card.append(actions);box.append(card);
+    if(actions.children.length)card.append(actions);card.append(history);box.append(card);
   }
   if(map){
     map.invalidateSize();

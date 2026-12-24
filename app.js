@@ -35,6 +35,7 @@ let currentContactRequest = null;
 const REQUEST_REFRESH_MS = 15000;
 let requestLoadTask = null;
 let requestIdentityVersion = 0;
+let requestSnapshotVersion = 0;
 let requestRefreshTimer = null;
 let requestActionBusy = 0;
 const requestCardMarkup = new WeakMap();
@@ -162,23 +163,50 @@ function clearRequestMarkers() {
   requestMarkers = [];
 }
 
+// The server filters requests, and the UI independently suppresses stale
+// open jobs for blocked/declined masters. Accepted jobs stay in their own card.
+function accountVisibleRequests() {
+  if (HAS_SUPABASE && (!session || !currentUser)) return [];
+  const uid = currentUser?.id || 'demo-guest';
+  const role = currentUser?.role || 'driver';
+  return requests.filter(request => {
+    if (request.status === 'cancelled') return false;
+    if (request.created_by === uid) return true;
+    if (request.accepted_by === uid && ['accepted','on_the_way','completed'].includes(request.status)) return true;
+    return request.status === 'open' && ['mechanic','electrician'].includes(role) &&
+      (!HAS_SUPABASE || currentUser.is_approved) && request.specialty === role &&
+      !(request.declined_by || []).includes(uid);
+  });
+}
 function renderRequestMarkers() {
   if (!map || !mapType) return;
   clearRequestMarkers();
-  const visible = requests.filter((request) => ['open', 'accepted', 'on_the_way'].includes(request.status));
-  visible.forEach((request) => {
-    if (!Number.isFinite(Number(request.latitude)) || !Number.isFinite(Number(request.longitude))) return;
+  const visible = accountVisibleRequests().filter(request => request.status === 'open' &&
+    (roleView !== 'provider' || activeFilter === 'all' || request.specialty === activeFilter));
+  visible.forEach(request => {
+    if (request.latitude == null || request.longitude == null || !Number.isFinite(Number(request.latitude)) || !Number.isFinite(Number(request.longitude))) return;
     const position = [Number(request.latitude), Number(request.longitude)];
     const title = `${specialtyName(request.specialty)} · ${request.vehicle || 'Автомобиль'}`;
-    const description = escapeHtml((request.description || '').slice(0, 120));
     const marker = L.circleMarker(position, {
-      radius: 8,
-      color: '#ffffff',
-      weight: 2,
-      fillColor: request.status === 'open' ? '#f0a928' : '#16856b',
-      fillOpacity: 1
+      radius: 9, color: '#fff', weight: 2, fillColor: '#f0a928', fillOpacity: 1,
+      bubblingMouseEvents: false
     }).addTo(map);
-    marker.bindPopup(`<b>${escapeHtml(title)}</b><p>${description}</p>`);
+    const popup = document.createElement('div');
+    const heading = document.createElement('b'); heading.textContent = title;
+    const description = document.createElement('p'); description.textContent = (request.description || '').slice(0, 200);
+    popup.append(heading, description);
+    if (canAccept(request)) {
+      const group = document.createElement('div'); group.className = 'action-group';
+      for (const [action, label, cls] of [['accept','Принять заказ','small-action'],['decline','Отказаться','small-action secondary']]) {
+        const button = document.createElement('button'); button.type = 'button'; button.className = cls; button.textContent = label;
+        button.dataset.action = action; button.dataset.id = request.id;
+        button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); void handleRequestAction(button); });
+        group.append(button);
+      }
+      popup.append(group);
+    }
+    L.DomEvent?.disableClickPropagation(popup);
+    marker.bindPopup(popup);
     requestMarkers.push(marker);
   });
 }
@@ -203,7 +231,7 @@ function renderAccount() {
   $('#profile-name').textContent = name;
   $('#profile-role').textContent = roleName(currentUser?.role || 'driver');
   $('#profile-phone').textContent = currentUser?.phone || 'Телефон не указан';
-  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v7' : 'Демо-режим · v7';
+  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v8' : 'Демо-режим · v8';
   $('#connection-pill i').style.background = HAS_SUPABASE ? '#53c49e' : '#f4b942';
 }
 
@@ -213,7 +241,7 @@ function setRoleView(view) {
   $('#create-panel').hidden = view !== 'driver';
   $('#provider-panel').hidden = view !== 'provider';
   $('#map-subtitle').textContent = view === 'driver' ? 'Выберите место поломки' : 'Открытые заявки специалистов';
-  $('#requests-title').textContent = view === 'driver' ? 'Последние заявки' : 'Доступные заказы';
+  $('#requests-title').textContent = view === 'driver' ? 'Мои заявки' : 'Мои и доступные заказы';
   if (view === 'provider') expandSheet();
   setTimeout(() => map?.invalidateSize(), 180);
   if (!HAS_SUPABASE && currentUser) {
@@ -226,6 +254,7 @@ function setRoleView(view) {
   }
   updateProviderNotice();
   renderRequests();
+  renderRequestMarkers();
 }
 
 function updateProviderNotice() {
@@ -238,7 +267,7 @@ function updateProviderNotice() {
   } else if (HAS_SUPABASE && !currentUser.is_approved) {
     note.innerHTML = '<b>Профиль ожидает проверки.</b><span>После подтверждения администратором вы сможете принимать заявки.</span>';
   } else {
-    note.innerHTML = `<b>Вы работаете как: ${escapeHtml(roleName(currentUser.role))}.</b><span>На карте и в списке показаны активные заявки. Принятую заявку можно обновлять по статусу.</span>`;
+    note.innerHTML = `<b>Вы работаете как: ${escapeHtml(roleName(currentUser.role))}.</b><span>Коснитесь свободной заявки на карте: примите её или откажитесь. Принятые заказы остаются в вашем списке.</span>`;
   }
 }
 
@@ -250,19 +279,23 @@ async function loadRequests({ quiet = false } = {}) {
     await requestLoadTask;
   }
   const identity = requestIdentityVersion;
+  const snapshot = requestSnapshotVersion;
   const work = (async () => {
     try {
       let next;
       if (HAS_SUPABASE) {
         if (!supabase) return;
-        const { data, error } = await supabase.rpc('list_requests');
-        if (error) throw error;
-        next = data || [];
+        if (!session) next = [];
+        else {
+          const { data, error } = await supabase.rpc('list_requests');
+          if (error) throw error;
+          next = data || [];
+        }
       } else {
         next = getDemoRequests();
       }
       // Ignore any result obtained for a previous login.
-      if (identity !== requestIdentityVersion) return;
+      if (identity !== requestIdentityVersion || snapshot !== requestSnapshotVersion) return;
       const changed = JSON.stringify(requests) !== JSON.stringify(next);
       requests = next;
       if (changed || !quiet) {
@@ -299,6 +332,7 @@ async function refreshPrivileges() {
           currentUser.is_approved = result.data.is_approved;
           updateProviderNotice();
           renderRequests();
+          renderRequestMarkers();
         }
       }
     } catch (error) { console.warn('Privilege refresh:', error); }
@@ -323,7 +357,7 @@ function startRequestRefresh() {
 }
 
 function canAccept(request) {
-  if (request.status !== 'open') return false;
+  if (request.status !== 'open' || (request.declined_by || []).includes(currentUser?.id)) return false;
   if (currentUser && request.created_by === currentUser.id) return false;
   if (HAS_SUPABASE) return Boolean(session && currentUser && currentUser.is_approved && currentUser.role === request.specialty);
   return Boolean(currentUser && currentUser.role === request.specialty);
@@ -334,11 +368,11 @@ function getRequestCard(request) {
   const isAcceptedProvider = currentUser && request.accepted_by === currentUser.id;
   let action = '';
   if (canAccept(request)) {
-    action = `<button class="small-action" data-action="accept" data-id="${escapeHtml(request.id)}" type="button">Принять заказ</button>`;
+    action = `<div class="action-group"><button class="small-action" data-action="accept" data-id="${escapeHtml(request.id)}" type="button">Принять заказ</button><button class="small-action secondary" data-action="decline" data-id="${escapeHtml(request.id)}" type="button">Отказаться</button></div>`;
   } else if (request.status === 'accepted' && isAcceptedProvider) {
-    action = `<div class="action-group"><button class="small-action secondary" data-action="contact" data-id="${escapeHtml(request.id)}" type="button">Контакт</button><button class="small-action" data-action="next-status" data-id="${escapeHtml(request.id)}" type="button">В пути</button></div>`;
+    action = `<div class="action-group"><button class="small-action secondary" data-action="contact" data-id="${escapeHtml(request.id)}" type="button">Телефон клиента</button><button class="small-action" data-action="next-status" data-id="${escapeHtml(request.id)}" type="button">В пути</button><button class="small-action secondary" data-action="release" data-id="${escapeHtml(request.id)}" type="button">Не договорились</button></div>`;
   } else if (request.status === 'on_the_way' && isAcceptedProvider) {
-    action = `<div class="action-group"><button class="small-action secondary" data-action="contact" data-id="${escapeHtml(request.id)}" type="button">Контакт</button><button class="small-action" data-action="next-status" data-id="${escapeHtml(request.id)}" type="button">Завершить</button></div>`;
+    action = `<div class="action-group"><button class="small-action secondary" data-action="contact" data-id="${escapeHtml(request.id)}" type="button">Телефон клиента</button><button class="small-action" data-action="next-status" data-id="${escapeHtml(request.id)}" type="button">Завершить</button><button class="small-action secondary" data-action="release" data-id="${escapeHtml(request.id)}" type="button">Не договорились</button></div>`;
   } else if (request.status === 'open' && isOwner) {
     action = `<button class="small-action secondary" data-action="cancel" data-id="${escapeHtml(request.id)}" type="button">Отменить</button>`;
   } else if (request.status === 'accepted' && isOwner) {
@@ -348,18 +382,20 @@ function getRequestCard(request) {
   }
 
   const statusClass = request.status === 'open' ? 'open' : request.status === 'completed' ? 'completed' : 'accepted';
-  const mine = isOwner ? '<span class="request-time">ваша заявка</span>' : '';
+  const mine = isOwner ? '<span class="request-time">ваша заявка</span>' : isAcceptedProvider ? '<span class="request-time">ваш заказ</span>' : '';
+  const exactLocation = isAcceptedProvider && ['accepted','on_the_way'].includes(request.status) && request.latitude != null && request.longitude != null
+    ? `<p class="request-description">Точное место: ${Number(request.latitude).toFixed(5)}, ${Number(request.longitude).toFixed(5)} <button class="small-action secondary" data-action="locate-order" data-id="${escapeHtml(request.id)}" type="button">Показать место</button></p>` : '';
   return `<article class="request-card" data-request-id="${escapeHtml(request.id)}">
     <div class="request-topline"><span class="request-type">${request.specialty === 'mechanic' ? '🔧' : '⚡'} ${specialtyName(request.specialty)}</span><span class="request-time">${shortTime(request.created_at)} ${mine}</span></div>
     <h3 class="request-vehicle">${escapeHtml(request.vehicle || 'Автомобиль не указан')}</h3>
-    <p class="request-description">${escapeHtml(request.description || '')}</p>
+    <p class="request-description">${escapeHtml(request.description || '')}</p>${exactLocation}
     <div class="request-meta"><span class="status-pill ${statusClass}">${statusName(request.status)}</span>${action}</div>
   </article>`;
 }
 
 function renderRequests() {
   const list = $('#requests-list');
-  let visible = requests.filter((request) => request.status !== 'cancelled');
+  let visible = accountVisibleRequests();
   const sheet = $('.side-column');
   if (sheet) {
     sheet.classList.toggle('provider-mode', roleView === 'provider');
@@ -369,7 +405,8 @@ function renderRequests() {
     visible = visible.filter((request) => activeFilter === 'all' || request.specialty === activeFilter);
     visible = visible.filter((request) => request.status !== 'completed');
   }
-  visible.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  const mine = r => Number(r.accepted_by === currentUser?.id && ['accepted','on_the_way'].includes(r.status));
+  visible.sort((a, b) => mine(b)-mine(a) || new Date(b.created_at)-new Date(a.created_at));
   $('#request-count').textContent = String(visible.length);
   if (!visible.length) {
     if (!list.querySelector('.empty-state')) {
@@ -451,32 +488,72 @@ async function createRequest(event) {
 }
 
 async function acceptRequest(id) {
-  const request = requests.find((item) => item.id === id);
-  if (!request) return;
-  if (!currentUser) {
-    openAccount();
-    return showToast('Войдите как мастер, чтобы принять заказ.');
-  }
-  if (currentUser.role !== request.specialty) return showToast(`Эта заявка предназначена: ${specialtyName(request.specialty).toLowerCase()}.`);
+  const request = requests.find(item => item.id === id);
+  if (!request || !canAccept(request)) return showToast('Эта заявка уже недоступна.');
+  const identity = requestIdentityVersion;
   if (HAS_SUPABASE) {
-    const { error } = await supabase.rpc('accept_request', { p_request_id: id });
-    if (error) return showToast(error.message.includes('already') ? 'Эту заявку уже приняли.' : `Не удалось принять: ${error.message}`);
+    const {error} = await supabase.rpc('accept_request',{p_request_id:id});
+    if (error) { await loadRequests(); return showToast(error.message || 'Не удалось принять заказ.'); }
+    requestSnapshotVersion++;
+    if (identity !== requestIdentityVersion) return;
+    requests=requests.map(item=>item.id===id ? {...item,status:'accepted',accepted_by:currentUser.id,latitude:null,longitude:null} : item); // do not label the previous approximate pin as exact
+    renderRequests(); renderRequestMarkers();
   } else {
-    if (request.status !== 'open') return showToast('Эту заявку уже приняли.');
-    request.status = 'accepted';
-    request.accepted_by = currentUser.id;
-    request.provider_name = currentUser.full_name;
-    request.provider_phone = currentUser.phone;
+    request.status='accepted'; request.accepted_by=currentUser.id;
+    request.provider_name=currentUser.full_name; request.provider_phone=currentUser.phone;
     saveDemoRequests();
   }
   await loadRequests();
-  showToast('Заказ принят. Теперь можно связаться с заказчиком.');
+  expandSheet();
+  showToast('Заказ принят. Теперь можно позвонить клиенту.');
+  const assigned = requests.find(item => item.id === id && item.accepted_by === currentUser?.id && ['accepted','on_the_way'].includes(item.status));
+  if (assigned) {
+    await showContact(id);
+    document.querySelector(`#requests-list [data-request-id="${CSS.escape(id)}"]`)?.scrollIntoView?.({block:'nearest',behavior:'smooth'});
+  }
+}
+
+async function declineRequest(id) {
+  const request = requests.find(item => item.id === id);
+  if (!request || !canAccept(request)) return showToast('Эта заявка уже недоступна.');
+  const identity = requestIdentityVersion;
+  if (HAS_SUPABASE) {
+    const {error} = await supabase.rpc('decline_request',{p_request_id:id});
+    if (error) { await loadRequests(); return showToast(error.message || 'Не удалось отказаться.'); }
+  } else {
+    request.declined_by=[...new Set([...(request.declined_by || []),currentUser.id])]; saveDemoRequests();
+  }
+  // Immediately remove from this account's UI, even if the refresh fails.
+  if (HAS_SUPABASE) { requestSnapshotVersion++; if (identity !== requestIdentityVersion) return; requests=requests.filter(item=>item.id!==id); }
+  renderRequests(); renderRequestMarkers();
+  await loadRequests();
+  showToast('Заявка скрыта только для вас.');
+}
+
+async function releaseRequest(id) {
+  const request=requests.find(item=>item.id===id && item.accepted_by===currentUser?.id && ['accepted','on_the_way'].includes(item.status));
+  if (!request) return showToast('Заказ уже недоступен.');
+  if (!confirm('Не договорились с клиентом? Заказ вернётся в общий список других мастеров и больше не будет показываться вам.')) return;
+  const identity = requestIdentityVersion;
+  if(HAS_SUPABASE){
+    const {error}=await supabase.rpc('release_request',{p_request_id:id});
+    if(error){await loadRequests();return showToast(error.message || 'Не удалось вернуть заявку.');}
+    requestSnapshotVersion++; if (identity !== requestIdentityVersion) return;
+    requests=requests.filter(item=>item.id!==id);
+  }else{
+    request.declined_by=[...new Set([...(request.declined_by || []),currentUser.id])];
+    request.status='open'; request.accepted_by=null; delete request.provider_name;delete request.provider_phone; saveDemoRequests();
+  }
+  renderRequests(); renderRequestMarkers();
+  await loadRequests();
+  showToast('Заказ снова открыт для других мастеров.');
 }
 
 async function changeRequestStatus(id, newStatus) {
   if (HAS_SUPABASE) {
     const { error } = await supabase.rpc('change_request_status', { p_request_id: id, p_new_status: newStatus });
-    if (error) return showToast(`Не удалось обновить статус: ${error.message}`);
+    if (error) { await loadRequests(); return showToast(`Не удалось обновить статус: ${error.message}`); }
+    requestSnapshotVersion++;
   } else {
     const request = requests.find((item) => item.id === id);
     if (!request) return;
@@ -498,11 +575,11 @@ async function showContact(id) {
   if (HAS_SUPABASE) {
     const identity = requestIdentityVersion;
     const { data, error } = await supabase.rpc('get_counterparty_contact', { p_request_id: id });
-    if (identity !== requestIdentityVersion) return;
+    if (identity !== requestIdentityVersion || !requests.some(item => item.id === id && ['accepted','on_the_way','completed'].includes(item.status) && (item.created_by === currentUser?.id || item.accepted_by === currentUser?.id))) return;
     if (error) return showToast(`Контакт пока недоступен: ${error.message}`);
     const contact = Array.isArray(data) ? data[0] : data;
     if (!contact?.phone) return showToast('У пользователя пока не указан телефон.');
-    const card = document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.closest('.request-card');
+    const card = document.querySelector(`#requests-list [data-request-id="${CSS.escape(id)}"]`);
     if (card) {
       let block = card.querySelector('.request-contact');
       if (!block) { block = document.createElement('div'); block.className = 'request-contact'; card.appendChild(block); }
@@ -513,7 +590,7 @@ async function showContact(id) {
     if (currentUser?.id === request.created_by) { name = request.provider_name || 'Мастер'; phone = request.provider_phone || ''; }
     else { name = request.contact_name || 'Водитель'; phone = request.contact_phone || ''; }
     if (!phone) return showToast('В демо-профиле не указан телефон. Добавьте его в профиле.');
-    const card = document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.closest('.request-card');
+    const card = document.querySelector(`#requests-list [data-request-id="${CSS.escape(id)}"]`);
     if (card) {
       let block = card.querySelector('.request-contact');
       if (!block) { block = document.createElement('div'); block.className = 'request-contact'; card.appendChild(block); }
@@ -687,6 +764,26 @@ function locateUser(silent = false) {
   }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 });
 }
 
+async function handleRequestAction(button) {
+  if (requestActionBusy) return;
+  const {action,id}=button.dataset;
+  button.disabled=true; requestActionBusy++;
+  try {
+    if(action==='accept') await acceptRequest(id);
+    else if(action==='decline') await declineRequest(id);
+    else if(action==='release') await releaseRequest(id);
+    else if(action==='next-status'){
+      const request=requests.find(item=>item.id===id);
+      if(request)await changeRequestStatus(id,request.status==='accepted'?'on_the_way':'completed');
+    }else if(action==='cancel')await cancelRequest(id);
+    else if(action==='contact')await showContact(id);
+    else if(action==='locate-order'){
+      const request = requests.find(item=>item.id===id && item.accepted_by===currentUser?.id && ['accepted','on_the_way'].includes(item.status));
+      if(request && map){ map.stop(); map.flyTo([Number(request.latitude),Number(request.longitude)],LOCATION_ZOOM); collapseSheet(); showToast('Карта центрирована на месте заказа.'); }
+    }
+  }catch(error){ console.warn(error);showToast('Не удалось выполнить действие. Проверьте соединение.'); }
+  finally { requestActionBusy--;button.disabled=false; }
+}
 function wireEvents() {
   $('#account-open').addEventListener('click', openAccount);
   $('#account-close').addEventListener('click', closeAccount);
@@ -708,21 +805,11 @@ function wireEvents() {
     activeFilter = button.dataset.filter;
     $$('.filter-chip').forEach((chip) => chip.classList.toggle('is-active', chip === button));
     renderRequests();
+    renderRequestMarkers();
   }));
-  $('#requests-list').addEventListener('click', async (event) => {
+  $('#requests-list').addEventListener('click', event => {
     const button = event.target.closest('[data-action]');
-    if (!button) return;
-    const { action, id } = button.dataset;
-    button.disabled = true;
-    requestActionBusy++;
-    try {
-      if (action === 'accept') await acceptRequest(id);
-      else if (action === 'next-status') {
-        const request = requests.find((item) => item.id === id);
-        if (request) await changeRequestStatus(id, request.status === 'accepted' ? 'on_the_way' : 'completed');
-      } else if (action === 'cancel') await cancelRequest(id);
-      else if (action === 'contact') await showContact(id);
-    } finally { requestActionBusy--; button.disabled = false; }
+    if (button) void handleRequestAction(button);
   });
   $('#auth-switch').addEventListener('click', () => { signupMode = !signupMode; $('#auth-message').textContent = ''; updateAuthMode(); });
   $('#auth-form').addEventListener('submit', submitAuth);

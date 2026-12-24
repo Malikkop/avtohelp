@@ -159,3 +159,10 @@ body { min-height: 100dvh; overscroll-behavior: none; }
 @media (max-width: 720px) {
   .map-location-button { top: 86px; right: 14px; width: 46px; height: 46px; }
 }
+
+/* v8 dispatch: clear touch targets and keep the three assigned-order actions readable. */
+.leaflet-popup-content .action-group{justify-content:stretch;margin-top:12px}
+.leaflet-popup-content .small-action{min-height:42px;flex:1;font-size:12px;padding:9px 10px}
+.request-card .action-group .small-action{min-height:34px;padding:8px 10px}
+.request-card [data-action="release"],.request-card [data-action="decline"],.leaflet-popup-content [data-action="decline"]{border-color:#e8c9c1;color:#9e4334;background:#fff7f4}
+.request-card [data-action="locate-order"]{margin:4px 0 0 5px}
