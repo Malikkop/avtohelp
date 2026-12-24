@@ -10,7 +10,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=8.1" />
 </head>
 <body>
   <header class="topbar">
@@ -19,7 +19,7 @@
       <span>AVTO <b>HELP</b><small>ПОМОЩЬ НА ДОРОГЕ</small></span>
     </a>
     <div class="top-actions">
-      <span class="connection-pill" id="connection-pill"><i></i><span>Демо-режим · v8</span></span>
+      <span class="connection-pill" id="connection-pill"><i></i><span>Демо-режим · v8.1</span></span>
       <button class="account-button" id="account-open" type="button"><span class="avatar" id="avatar">Г</span><span id="account-label">Гость</span><span class="chevron">⌄</span></button>
     </div>
   </header>
@@ -81,14 +81,19 @@
           </form>
         </section>
 
+        <div class="provider-sheet-header" id="provider-sheet-header" hidden>
+          <button class="provider-sheet-toggle" id="provider-sheet-toggle" type="button" aria-controls="provider-panel requests-panel" aria-expanded="true" aria-label="Свернуть панель мастера">
+            <span class="provider-sheet-label"><b>Заказы мастера</b><small id="provider-sheet-count">В списке: 0</small></span>
+            <span class="provider-sheet-control"><span id="provider-sheet-action">Свернуть</span><span id="provider-sheet-arrow" class="provider-sheet-arrow" aria-hidden="true">⌄</span></span>
+          </button>
+        </div>
         <section class="panel provider-panel" id="provider-panel" hidden>
-          <div class="panel-title-row"><div><p class="eyebrow">РАБОЧАЯ ЗОНА</p><h2>Заявки рядом</h2></div><span class="step-bubble">02</span></div>
           <p class="panel-description">Коснитесь заявки на карте или выберите её в списке. После принятия откроется телефон клиента; если не договорились, верните заказ другим мастерам.</p>
           <div class="filter-row"><button class="filter-chip is-active" data-filter="all" type="button">Все</button><button class="filter-chip" data-filter="mechanic" type="button">Механик</button><button class="filter-chip" data-filter="electrician" type="button">Электрик</button></div>
           <div class="provider-note" id="provider-note"><b>Вы вошли как гость.</b><span>В демо-режиме можно переключать роли через профиль. Для реальных заказов мастер должен зарегистрироваться.</span></div>
         </section>
 
-        <section class="panel requests-panel">
+        <section class="panel requests-panel" id="requests-panel">
           <div class="requests-heading"><div><p class="eyebrow">ОБЪЯВЛЕНИЯ</p><h2 id="requests-title">Последние заявки</h2></div><span class="count-badge" id="request-count">0</span></div>
           <div id="requests-list" class="requests-list"><div class="empty-state"><span class="empty-icon">⌖</span><b>Пока заявок нет</b><small>Новые объявления появятся здесь</small></div></div>
         </section>
@@ -137,8 +142,8 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="config.js?v=8"></script>
-  <script type="module" src="app.js?v=8"></script>
+  <script src="config.js?v=8.1"></script>
+  <script type="module" src="app.js?v=8.1"></script>
   <script>
     if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
   </script>

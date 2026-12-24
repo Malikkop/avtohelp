@@ -166,3 +166,31 @@ body { min-height: 100dvh; overscroll-behavior: none; }
 .request-card .action-group .small-action{min-height:34px;padding:8px 10px}
 .request-card [data-action="release"],.request-card [data-action="decline"],.leaflet-popup-content [data-action="decline"]{border-color:#e8c9c1;color:#9e4334;background:#fff7f4}
 .request-card [data-action="locate-order"]{margin:4px 0 0 5px}
+
+/* v8.1 — independent, sticky specialist-sheet handle; visible even when collapsed. */
+.provider-sheet-header {
+  position: sticky; top: 0; z-index: 5; flex: 0 0 auto;
+  background: #fff; border-bottom: 1px solid #edf0f2;
+}
+.provider-sheet-toggle {
+  width: 100%; min-height: 62px; padding: 10px 19px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  border: 0; background: transparent; color: var(--ink); text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+.provider-sheet-label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.provider-sheet-label b { font-size: 16px; font-weight: 800; line-height: 1.25; }
+.provider-sheet-label small { font-size: 12px; color: #657989; font-weight: 650; }
+.provider-sheet-control { display: inline-flex; align-items: center; gap: 8px; color: var(--green); font-size: 12px; font-weight: 800; flex-shrink: 0; }
+.provider-sheet-arrow { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #e4eaed; background: #f8fafb; border-radius: 50%; color: #607383; font-size: 23px; }
+.provider-sheet-toggle:focus-visible { outline: 3px solid #92cfbd; outline-offset: -4px; }
+.side-column.provider-mode .provider-panel { border-radius: 0; padding-top: 15px; }
+.side-column.provider-mode .provider-panel .panel-description { margin-top: 0; }
+.side-column.provider-mode.sheet-collapsed { max-height: none; overflow: hidden; }
+.side-column.provider-mode.sheet-collapsed .provider-sheet-header { position: relative; }
+.side-column.provider-mode.sheet-collapsed .provider-sheet-toggle { min-height: 60px; }
+@media (max-width: 380px) {
+ .provider-sheet-toggle { padding-left: 13px; padding-right: 13px; gap: 8px; }
+ .provider-sheet-label b { font-size: 14px; }
+ .provider-sheet-control { font-size: 11px; gap: 5px; }
+}

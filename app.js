@@ -70,28 +70,33 @@ function setNotice(message, show = true) {
   notice.hidden = !show;
 }
 
-function collapseSheet() {
-  const column = $('.side-column');
-  if (column) column.classList.add('sheet-collapsed');
-  const toggle = $('#sheet-toggle');
-  if (toggle) {
-    toggle.setAttribute('aria-expanded', 'false');
-    toggle.setAttribute('aria-label', 'Развернуть панель');
-    toggle.textContent = '⌃';
+function syncSheetControls(collapsed) {
+  const driverToggle = $('#sheet-toggle');
+  if (driverToggle) {
+    driverToggle.setAttribute('aria-expanded', String(!collapsed));
+    driverToggle.setAttribute('aria-label', collapsed ? 'Развернуть панель' : 'Свернуть панель');
+    driverToggle.textContent = collapsed ? '⌃' : '⌄';
   }
-  if (map) setTimeout(() => map.invalidateSize(), 260);
-}
-
-function expandSheet() {
-  const column = $('.side-column');
-  if (column) column.classList.remove('sheet-collapsed');
-  const toggle = $('#sheet-toggle');
-  if (toggle) {
-    toggle.setAttribute('aria-expanded', 'true');
-    toggle.setAttribute('aria-label', 'Свернуть панель');
-    toggle.textContent = '⌄';
+  const providerToggle = $('#provider-sheet-toggle');
+  if (providerToggle) {
+    providerToggle.setAttribute('aria-expanded', String(!collapsed));
+    providerToggle.setAttribute('aria-label', collapsed ? 'Показать заказы мастера' : 'Свернуть панель мастера');
+    $('#provider-sheet-action').textContent = collapsed ? 'Показать заказы' : 'Свернуть';
+    $('#provider-sheet-arrow').textContent = collapsed ? '⌃' : '⌄';
   }
 }
+function setSheetCollapsed(collapsed) {
+  const column = $('.side-column');
+  if (!column) return;
+  const changed = column.classList.contains('sheet-collapsed') !== collapsed;
+  column.classList.toggle('sheet-collapsed', collapsed);
+  if (changed) column.scrollTop = 0;
+  syncSheetControls(collapsed);
+  if (map && changed) setTimeout(() => map?.invalidateSize({pan:false}), 260);
+}
+function collapseSheet() { setSheetCollapsed(true); }
+function expandSheet() { setSheetCollapsed(false); }
+function toggleSheet() { setSheetCollapsed(!$('.side-column').classList.contains('sheet-collapsed')); }
 
 function syncLocationStep() {
   const hasLocation = Boolean(selectedLocation);
@@ -100,7 +105,7 @@ function syncLocationStep() {
   $('#sheet-eyebrow').textContent = hasLocation ? 'ШАГ 2 ИЗ 2 · ДЕТАЛИ ПОЛОМКИ' : 'ШАГ 1 ИЗ 2 · МЕСТОПОЛОЖЕНИЕ';
   $('#sheet-title').textContent = hasLocation ? 'Оформить заявку' : 'Где находится автомобиль?';
   $('#sheet-subtitle').textContent = hasLocation ? 'Укажите специалиста и опишите, что произошло.' : 'Определяем ваше местоположение или выберите точку на карте.';
-  if (hasLocation) expandSheet();
+  if (hasLocation && roleView === 'driver') expandSheet();
 }
 
 function updateSelectedLocation(lat, lng, pan = true) {
@@ -137,7 +142,10 @@ function updateSelectedLocation(lat, lng, pan = true) {
 }
 
 function addMapClickHandler() {
-  map.on('click', (event) => updateSelectedLocation(event.latlng.lat, event.latlng.lng));
+  map.on('click', (event) => {
+    // Browsing the map as a specialist must not place a breakdown pin or reopen the sheet.
+    if (roleView === 'driver') updateSelectedLocation(event.latlng.lat, event.latlng.lng);
+  });
 }
 
 async function initializeMap() {
@@ -231,18 +239,27 @@ function renderAccount() {
   $('#profile-name').textContent = name;
   $('#profile-role').textContent = roleName(currentUser?.role || 'driver');
   $('#profile-phone').textContent = currentUser?.phone || 'Телефон не указан';
-  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v8' : 'Демо-режим · v8';
+  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v8.1' : 'Демо-режим · v8.1';
   $('#connection-pill i').style.background = HAS_SUPABASE ? '#53c49e' : '#f4b942';
 }
 
 function setRoleView(view) {
+  const changed = roleView !== view;
   roleView = view;
   $$('.role-tab').forEach((button) => button.classList.toggle('is-active', button.dataset.roleView === view));
   $('#create-panel').hidden = view !== 'driver';
   $('#provider-panel').hidden = view !== 'provider';
+  const providerHeader = $('#provider-sheet-header');
+  if (providerHeader) providerHeader.hidden = view !== 'provider';
   $('#map-subtitle').textContent = view === 'driver' ? 'Выберите место поломки' : 'Открытые заявки специалистов';
   $('#requests-title').textContent = view === 'driver' ? 'Мои заявки' : 'Мои и доступные заказы';
-  if (view === 'provider') expandSheet();
+  if (changed) expandSheet();
+  else syncSheetControls($('.side-column').classList.contains('sheet-collapsed'));
+  // Keep the driver's editable breakdown pin out of the specialist's map.
+  if (map && selectedMarker) {
+    if (view === 'provider' && map.hasLayer(selectedMarker)) map.removeLayer(selectedMarker);
+    if (view === 'driver' && !map.hasLayer(selectedMarker)) selectedMarker.addTo(map);
+  }
   setTimeout(() => map?.invalidateSize(), 180);
   if (!HAS_SUPABASE && currentUser) {
     const nextRole = view === 'driver' ? 'driver' : (currentUser.role === 'electrician' ? 'electrician' : 'mechanic');
@@ -408,6 +425,8 @@ function renderRequests() {
   const mine = r => Number(r.accepted_by === currentUser?.id && ['accepted','on_the_way'].includes(r.status));
   visible.sort((a, b) => mine(b)-mine(a) || new Date(b.created_at)-new Date(a.created_at));
   $('#request-count').textContent = String(visible.length);
+  const providerCount = $('#provider-sheet-count');
+  if (providerCount) providerCount.textContent = 'В списке: ' + visible.length;
   if (!visible.length) {
     if (!list.querySelector('.empty-state')) {
       list.innerHTML = '<div class="empty-state"><span class="empty-icon">⌖</span><b>Пока заявок нет</b><small>Новые объявления появятся здесь</small></div>';
@@ -747,7 +766,14 @@ function locateUser(silent = false) {
   if (!silent) setLocateButtonLoading(true);
   navigator.geolocation.getCurrentPosition((position) => {
     // Every tap requests a fresh GPS fix, then moves and zooms the map to it.
-    updateSelectedLocation(position.coords.latitude, position.coords.longitude);
+    if (roleView === 'provider') {
+      if (map) {
+        map.stop();
+        map.flyTo([position.coords.latitude, position.coords.longitude], LOCATION_ZOOM, {animate:true,duration:1.15});
+      }
+    } else {
+      updateSelectedLocation(position.coords.latitude, position.coords.longitude);
+    }
     if (!silent) {
       setLocateButtonLoading(false);
       showToast('Карта обновлена по GPS.');
@@ -757,7 +783,7 @@ function locateUser(silent = false) {
       setLocateButtonLoading(false);
       const message = error.code === 1 ? 'Разрешите доступ к местоположению в настройках браузера.' : 'Не удалось определить местоположение. Проверьте GPS и разрешения.';
       showToast(message);
-    } else {
+    } else if (roleView === 'driver') {
       $('#map-subtitle').textContent = 'Выберите место поломки на карте';
       $('#location-prompt-text').textContent = 'GPS пока недоступен. Коснитесь карты, чтобы отметить точное место, или нажмите кнопку геолокации справа, чтобы попробовать ещё раз.';
     }
@@ -789,16 +815,11 @@ function wireEvents() {
   $('#account-close').addEventListener('click', closeAccount);
   $('#account-modal').addEventListener('click', (event) => { if (event.target === $('#account-modal')) closeAccount(); });
   $('#request-form').addEventListener('submit', createRequest);
-  $('#locate-button').addEventListener('click', locateUser);
+  $('#locate-button').addEventListener('click', () => locateUser(false));
   $('#choose-location').addEventListener('click', () => { collapseSheet(); showToast('Коснитесь карты или передвиньте метку в нужное место.'); });
   $('#location-start').addEventListener('click', () => locateUser(false));
-  $('#sheet-toggle').addEventListener('click', () => {
-    const collapsed = $('.side-column').classList.toggle('sheet-collapsed');
-    $('#sheet-toggle').setAttribute('aria-expanded', String(!collapsed));
-    $('#sheet-toggle').setAttribute('aria-label', collapsed ? 'Развернуть панель' : 'Свернуть панель');
-    $('#sheet-toggle').textContent = collapsed ? '⌃' : '⌄';
-    if (!collapsed && map) setTimeout(() => map.invalidateSize(), 260);
-  });
+  $('#sheet-toggle').addEventListener('click', toggleSheet);
+  $('#provider-sheet-toggle')?.addEventListener('click', toggleSheet);
   $('#description').addEventListener('input', (event) => { $('#description-count').textContent = `${event.target.value.length} / 700`; });
   $$('.role-tab').forEach((button) => button.addEventListener('click', () => setRoleView(button.dataset.roleView)));
   $$('.filter-chip').forEach((button) => button.addEventListener('click', () => {
