@@ -57,31 +57,50 @@ async function perform(button, fn) {
 }
 function badge(text, kind='') { return el('span',text,'badge '+kind); }
 function renderUsers(rows) {
-  const box = $('users-list'); box.replaceChildren();
-  if (!rows.length) box.append(el('p','Пользователи не найдены.','empty'));
-  $('users-prev').disabled = usersPage === 0;
-  $('users-next').disabled = rows.length <= pageSize;
-  $('users-page').textContent = 'Страница '+(usersPage+1);
-  for (const u of rows.slice(0,pageSize)) {
-    const card=el('article',null,'card'); card.append(el('h3',u.full_name || 'Без имени'));
-    const tags=el('div',null,'badges'); tags.append(badge(roles[u.role] || u.role));
-    const specialist = u.role==='mechanic' || u.role==='electrician';
-    if (specialist) tags.append(badge(u.is_approved?'Допущен':'Ожидает допуска',u.is_approved?'good':'warn'));
-    if (u.admin_level) tags.append(badge(u.admin_level==='owner'?'Главный админ':'Админ','owner'));
-    card.append(tags,el('p',u.email || 'Нет email'),el('p',u.phone || 'Нет телефона','meta'));
-    const buttons = el('div',null,'card-actions');
-    if (specialist) buttons.append(action(u.is_approved?'Отозвать допуск':'Подтвердить мастера',u.is_approved?'danger':'',async()=>{
-      if(u.is_approved&&!confirm('Отозвать допуск? Мастер не сможет принимать новые заказы.')) return false;
-      await rpc('admin_set_master_approval',{p_user_id:u.user_id,p_approved:!u.is_approved});
-    }));
-    if(access==='owner'&&u.admin_level!=='owner') buttons.append(action(u.admin_level?'Снять права админа':'Назначить администратором',u.admin_level?'danger':'secondary',async()=>{
-      if(!confirm(u.admin_level?'Снять права администратора?':'Дать этому аккаунту права администратора?'))return false;
-      await rpc('admin_set_admin',{p_user_id:u.user_id,p_enabled:!u.admin_level});
-    }));
-    if(buttons.children.length)card.append(buttons);
-    box.append(card);
+  const box=$('users-list');box.replaceChildren();
+  if(!rows.length)box.append(el('p','Пользователи не найдены.','empty'));
+  $('users-prev').disabled=usersPage===0;
+  $('users-next').disabled=rows.length<=pageSize;
+  $('users-page').textContent='Страница '+(usersPage+1);
+  for(const u of rows.slice(0,pageSize)){
+    const card=el('article',null,'card');card.append(el('h3',u.full_name||'Без имени'));
+    const rights=['mechanic','electrician'].filter(s=>Array.isArray(u.specialties)&&u.specialties.includes(s));
+    const tags=el('div',null,'badges');
+    tags.append(badge('Водитель'));
+    rights.forEach(s=>tags.append(badge('✓ '+roles[s],'good')));
+    if(['mechanic','electrician'].includes(u.role)&&!rights.includes(u.role))tags.append(badge('Запрошено: '+roles[u.role],'warn'));
+    if(u.admin_level)tags.append(badge(u.admin_level==='owner'?'Главный админ':'Админ','owner'));
+    card.append(tags,el('p',u.email||'Нет email'),el('p',u.phone||'Нет телефона','meta'));
+    const section=el('div',null,'permission-controls');
+    for(const specialty of ['mechanic','electrician']){
+      const granted=rights.includes(specialty);
+      const line=el('div',null,'permission-row');
+      const label=el('div',null,'permission-label');
+      label.append(el('b',roles[specialty]),el('small',granted?'Доступ выдан':'Нет доступа'));
+      line.append(label);
+      if(access==='owner'||u.role===specialty){
+        line.append(action(granted?'Отозвать':'Назначить',granted?'danger':'',async()=>{
+          if(granted&&!confirm('Отозвать доступ: '+roles[specialty]+'?'))return false;
+          if(!granted&&!confirm('Выдать доступ: '+roles[specialty]+'?'))return false;
+          await rpc('admin_set_specialty',{p_user_id:u.user_id,p_specialty:specialty,p_enabled:!granted});
+        }));
+      }
+      section.append(line);
+    }
+    const adminLine=el('div',null,'permission-row');
+    const label=el('div',null,'permission-label');
+    label.append(el('b','Администратор'),el('small',u.admin_level==='owner'?'Главный администратор':u.admin_level?'Доступ выдан':'Нет доступа'));
+    adminLine.append(label);
+    if(access==='owner'&&u.admin_level!=='owner'){
+      adminLine.append(action(u.admin_level?'Отозвать':'Назначить',u.admin_level?'danger':'secondary',async()=>{
+        if(!confirm(u.admin_level?'Снять права администратора?':'Дать этому аккаунту права администратора?'))return false;
+        await rpc('admin_set_admin',{p_user_id:u.user_id,p_enabled:!u.admin_level});
+      }));
+    }
+    section.append(adminLine);card.append(section);box.append(card);
   }
 }
+
 function setupMap(){
   if(map) return;
   if(!window.L){$('admin-map').hidden=true;$('map-fallback').hidden=false;return;}
@@ -153,7 +172,7 @@ async function refresh(force=false){
     if(level!=='admin'&&level!=='owner'){showGate('Доступ закрыт','Вашему аккаунту не назначены права администратора.');return;}
     showDashboard(level);
     if(view==='users'){
-      const rows=await rpc('admin_list_users',{p_search:uQuery,p_limit:pageSize+1,p_offset:uPage*pageSize});
+      const rows=await rpc('admin_list_users_v9',{p_search:uQuery,p_limit:pageSize+1,p_offset:uPage*pageSize});
       if(id===generation&&view===section&&uPage===usersPage&&uQuery===usersSearch){
         const key=JSON.stringify([level,uPage,uQuery,rows]);
         if(key!==lastUsersKey){renderUsers(rows||[]);lastUsersKey=key;}

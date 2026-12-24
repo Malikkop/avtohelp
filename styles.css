@@ -198,3 +198,6 @@ body { min-height: 100dvh; overscroll-behavior: none; }
 /* v8.2 confirmed-master permissions and clear order completion. */
 .profile-approval{margin:8px 0 12px;padding:9px 12px;border-radius:9px;background:#eef4f2;color:#42665a;font-size:12px;line-height:1.4}
 .request-card [data-action="finish"]{background:#16856b;color:#fff;border-color:#16856b}
+
+/* v9: multi-specialty profile summary wraps cleanly. */
+#profile-role{white-space:normal;line-height:1.4;overflow-wrap:anywhere}

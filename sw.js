@@ -1,10 +1,10 @@
-const CACHE_NAME = 'avto-help-shell-v8.2';
+const CACHE_NAME = 'avto-help-shell-v9';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=8.2',
-  './app.js?v=8.2',
-  './config.js?v=8.2',
+  './styles.css?v=9',
+  './app.js?v=9',
+  './config.js?v=9',
   './manifest.webmanifest',
   './icon.svg',
   './icon-192.png',

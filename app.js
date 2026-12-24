@@ -173,35 +173,49 @@ function clearRequestMarkers() {
 
 // The server filters requests, and the UI independently suppresses stale
 // open jobs for blocked/declined masters. Accepted jobs stay in their own card.
-function canUseProviderMode() {
-  return Boolean(currentUser && ['mechanic','electrician'].includes(currentUser.role) &&
-    currentUser.is_approved === true && (!HAS_SUPABASE || session));
+const SPECIALTIES = ['mechanic','electrician'];
+function normalizedRights(list) {
+  return SPECIALTIES.filter(s => Array.isArray(list) && list.includes(s));
 }
+function providerRights() {
+  if (!currentUser) return [];
+  if (!HAS_SUPABASE) return currentUser.is_approved && SPECIALTIES.includes(currentUser.role) ? [currentUser.role] : [];
+  return session ? normalizedRights(currentUser.provider_rights) : [];
+}
+function providerLabel() { return providerRights().map(specialtyName).join(' + '); }
+function canUseProviderMode() { return providerRights().length > 0; }
 function syncRoleNavigation() {
-  const allowed = canUseProviderMode();
+  const rights = providerRights(), allowed = rights.length > 0;
   const providerTab = $('[data-role-view="provider"]');
   if (providerTab) providerTab.hidden = !allowed;
   const roleSwitch = $('#role-switch');
   if (roleSwitch) roleSwitch.hidden = !allowed;
+  if (activeFilter !== 'all' && !rights.includes(activeFilter)) activeFilter='all';
+  $$('.filter-chip').forEach(chip => {
+    chip.hidden = chip.dataset.filter !== 'all' && !rights.includes(chip.dataset.filter);
+    chip.classList.toggle('is-active',chip.dataset.filter===activeFilter);
+  });
   return allowed;
 }
 function hasActiveAssignment() {
   const uid = currentUser?.id;
-  return Boolean(uid && requests.some(r => r.accepted_by === uid && ['accepted','on_the_way'].includes(r.status)));
+  return Boolean(uid && (Number(currentUser.active_count || 0)>0 ||
+    requests.some(r => r.accepted_by === uid && ['accepted','on_the_way'].includes(r.status))));
+}
+function ownActiveInList() {
+  return requests.some(r => r.accepted_by===currentUser?.id && ['accepted','on_the_way'].includes(r.status) && providerRights().includes(r.specialty));
 }
 function accountVisibleRequests() {
   if (HAS_SUPABASE && (!session || !currentUser)) return [];
-  const uid = currentUser?.id || 'demo-guest';
+  const uid=currentUser?.id || 'demo-guest';
   if (roleView !== 'provider' || !canUseProviderMode()) {
-    // The driver view is private even when used by a confirmed master.
-    return requests.filter(r => r.created_by === uid && r.status !== 'cancelled');
+    return requests.filter(r => r.created_by===uid && r.status!=='cancelled');
   }
-  const busy = hasActiveAssignment();
+  const busy=hasActiveAssignment(), rights=providerRights();
   return requests.filter(r => {
-    if (r.status === 'cancelled' || r.created_by === uid) return false;
-    if (r.accepted_by === uid && ['accepted','on_the_way','completed'].includes(r.status)) return true;
-    return !busy && r.status === 'open' && r.specialty === currentUser.role &&
-      !(r.declined_by || []).includes(uid);
+    if (r.status==='cancelled' || r.created_by===uid || !rights.includes(r.specialty)) return false;
+    if (r.accepted_by===uid && ['accepted','on_the_way','completed'].includes(r.status)) return true;
+    return !busy && r.status==='open' && !(r.declined_by||[]).includes(uid);
   });
 }
 
@@ -252,9 +266,12 @@ function renderAccount() {
   if (!syncRoleNavigation() && roleView === 'provider') setRoleView('driver');
   const approval = $('#profile-approval');
   if (approval) {
-    const specialist = ['mechanic','electrician'].includes(currentUser?.role);
-    approval.hidden = !specialist;
-    approval.textContent = specialist ? (canUseProviderMode() ? '✓ Допуск мастера подтверждён' : 'Ожидает подтверждения администратора. Доступен только режим водителя.') : '';
+    const requested = SPECIALTIES.includes(currentUser?.role);
+    const rights=providerRights();
+    approval.hidden = !requested && !rights.length;
+    approval.textContent = rights.length ? '✓ Подтверждённые специализации: '+providerLabel()
+      + (requested&&!rights.includes(currentUser.role) ? '. Запрошенная специализация пока не подтверждена.' : '')
+      : requested ? 'Ожидает подтверждения администратора. Доступен только режим водителя.' : '';
   }
   const adminEntry = $('#admin-entry');
   if (adminEntry && (!session || !currentUser)) adminEntry.hidden = true;
@@ -263,9 +280,9 @@ function renderAccount() {
   $('#avatar').textContent = name.trim().charAt(0).toUpperCase() || 'Г';
   $('#profile-avatar').textContent = name.trim().charAt(0).toUpperCase() || 'П';
   $('#profile-name').textContent = name;
-  $('#profile-role').textContent = roleName(currentUser?.role || 'driver');
+  $('#profile-role').textContent = canUseProviderMode() ? 'Водитель · '+providerLabel() : 'Водитель';
   $('#profile-phone').textContent = currentUser?.phone || 'Телефон не указан';
-  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v8.2' : 'Демо-режим · v8.2';
+  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v9' : 'Демо-режим · v9';
   $('#connection-pill i').style.background = HAS_SUPABASE ? '#53c49e' : '#f4b942';
 }
 
@@ -295,18 +312,15 @@ function setRoleView(view) {
 }
 
 function updateProviderNotice() {
-  const note = $('#provider-note');
-  if (roleView !== 'provider') return;
-  if (!currentUser) {
-    note.innerHTML = '<b>Вы вошли как гость.</b><span>Откройте профиль и выберите режим мастера. Для реальных заказов потребуется регистрация.</span>';
-  } else if (!['mechanic', 'electrician'].includes(currentUser.role)) {
-    note.innerHTML = '<b>Профиль водителя.</b><span>Чтобы принимать реальные заказы, зарегистрируйтесь как автомеханик или автоэлектрик.</span>';
-  } else if (HAS_SUPABASE && !currentUser.is_approved) {
-    note.innerHTML = '<b>Профиль ожидает проверки.</b><span>После подтверждения администратором вы сможете принимать заявки.</span>';
-  } else if (hasActiveAssignment()) {
-    note.innerHTML = '<b>У вас есть активный заказ.</b><span>Завершите текущий заказ или нажмите «Не договорились». После этого появятся новые заявки.</span>';
+  const note=$('#provider-note');
+  if(roleView!=='provider')return;
+  if(!canUseProviderMode()) {
+    note.innerHTML='<b>Нет подтверждённого допуска.</b><span>Доступ к работе назначает администратор.</span>';
+  } else if(hasActiveAssignment()) {
+    if(!ownActiveInList())note.innerHTML='<b>Есть незакрытый заказ.</b><span>Если допуск к его специализации отозван, обратитесь к администратору. Новые заказы пока недоступны.</span>';
+    else note.innerHTML='<b>У вас есть активный заказ.</b><span>Завершите текущий заказ или нажмите «Не договорились». После этого появятся новые заявки.</span>';
   } else {
-    note.innerHTML = `<b>Вы работаете как: ${escapeHtml(roleName(currentUser.role))}.</b><span>Коснитесь свободной заявки на карте: примите её или откажитесь. Можно выполнять только один заказ за раз.</span>`;
+    note.innerHTML=`<b>Вы работаете как: ${escapeHtml(providerLabel())}.</b><span>Принимайте заявки любой из подтверждённых специализаций. Один активный заказ на все специализации.</span>`;
   }
 }
 
@@ -355,31 +369,28 @@ async function loadRequests({ quiet = false } = {}) {
 
 let privilegeRefreshTask = null;
 async function refreshPrivileges() {
-  if (!HAS_SUPABASE || !supabase || !session || !currentUser || privilegeRefreshTask) return;
-  const identity = requestIdentityVersion;
-  const user = currentUser;
-  const task = (async () => {
+  if(!HAS_SUPABASE||!supabase||!session||!currentUser||privilegeRefreshTask)return;
+  const identity=requestIdentityVersion, snapshot=requestSnapshotVersion, user=currentUser;
+  const task=(async()=>{
     try {
-      const {data, error} = await supabase.rpc('admin_role');
-      if (identity !== requestIdentityVersion) return;
-      const adminEntry = $('#admin-entry');
-      if (adminEntry) adminEntry.hidden = Boolean(error || !['owner', 'admin'].includes(data));
-      if (['mechanic','electrician'].includes(user.role)) {
-        const result = await supabase.from('profiles').select('is_approved').eq('id',user.id).maybeSingle();
-        if (identity !== requestIdentityVersion || currentUser?.id !== user.id) return;
-        if (!result.error && result.data && currentUser.is_approved !== result.data.is_approved) {
-          currentUser.is_approved = result.data.is_approved;
-          renderAccount();
-          updateProviderNotice();
-          renderRequests();
-          renderRequestMarkers();
-        }
-      }
-    } catch (error) { console.warn('Privilege refresh:', error); }
+      const [admin,state]=await Promise.all([supabase.rpc('admin_role'),supabase.rpc('my_provider_state')]);
+      if(identity!==requestIdentityVersion||currentUser?.id!==user.id)return;
+      const adminEntry=$('#admin-entry');
+      if(adminEntry)adminEntry.hidden=Boolean(admin.error||!['owner','admin'].includes(admin.data));
+      if(!state.error&&state.data){
+        const rights=normalizedRights(state.data.specialties);
+        const active=snapshot===requestSnapshotVersion ? Number(state.data.active_count||0) : Number(currentUser.active_count||0);
+        const changed=JSON.stringify(rights)!==JSON.stringify(providerRights()) || active!==Number(currentUser.active_count||0);
+        currentUser.provider_rights=rights;
+        currentUser.active_count=active;
+        if(changed){renderAccount();updateProviderNotice();renderRequests();renderRequestMarkers();}
+      } else if(state.error)console.warn('Provider rights:',state.error.message);
+    }catch(error){console.warn('Privilege refresh:',error);}
   })();
-  privilegeRefreshTask = task;
-  try { await task; } finally { if (privilegeRefreshTask === task) privilegeRefreshTask = null; }
+  privilegeRefreshTask=task;
+  try{await task;}finally{if(privilegeRefreshTask===task)privilegeRefreshTask=null;}
 }
+
 function refreshVisibleRequests() {
   if (!HAS_SUPABASE || !supabase || !session || !currentUser ||
       document.hidden || navigator.onLine === false || requestActionBusy) return;
@@ -400,8 +411,7 @@ function canAccept(request) {
   if (roleView !== 'provider' || !canUseProviderMode() || hasActiveAssignment()) return false;
   if (request.status !== 'open' || (request.declined_by || []).includes(currentUser?.id)) return false;
   if (currentUser && request.created_by === currentUser.id) return false;
-  if (HAS_SUPABASE) return Boolean(session && currentUser && currentUser.is_approved && currentUser.role === request.specialty);
-  return Boolean(currentUser && currentUser.role === request.specialty);
+  return providerRights().includes(request.specialty);
 }
 
 function getRequestCard(request) {
@@ -540,6 +550,7 @@ async function acceptRequest(id) {
     if (error) { await loadRequests(); return showToast(error.message || 'Не удалось принять заказ.'); }
     requestSnapshotVersion++;
     if (identity !== requestIdentityVersion) return;
+    currentUser.active_count=Math.max(1,Number(currentUser.active_count||0));
     requests=requests.map(item=>item.id===id ? {...item,status:'accepted',accepted_by:currentUser.id,latitude:null,longitude:null} : item); // do not label the previous approximate pin as exact
     renderRequests(); renderRequestMarkers();
   } else {
@@ -583,6 +594,7 @@ async function releaseRequest(id) {
     const {error}=await supabase.rpc('release_request',{p_request_id:id});
     if(error){await loadRequests();return showToast(error.message || 'Не удалось вернуть заявку.');}
     requestSnapshotVersion++; if (identity !== requestIdentityVersion) return;
+    currentUser.active_count=Math.max(0,Number(currentUser.active_count||0)-1);
     requests=requests.filter(item=>item.id!==id);
   }else{
     request.declined_by=[...new Set([...(request.declined_by || []),currentUser.id])];
@@ -594,10 +606,15 @@ async function releaseRequest(id) {
 }
 
 async function changeRequestStatus(id, newStatus) {
+  const identity=requestIdentityVersion;
   if (HAS_SUPABASE) {
     const { error } = await supabase.rpc('change_request_status', { p_request_id: id, p_new_status: newStatus });
     if (error) { await loadRequests(); return showToast(`Не удалось обновить статус: ${error.message}`); }
     requestSnapshotVersion++;
+    if(identity!==requestIdentityVersion)return;
+    if(newStatus==='completed'&&currentUser)currentUser.active_count=Math.max(0,Number(currentUser.active_count||0)-1);
+    requests=requests.map(r=>r.id===id ? {...r,status:newStatus} : r);
+    renderRequests();renderRequestMarkers();
   } else {
     const request = requests.find((item) => item.id === id);
     if (!request) return;
@@ -648,6 +665,9 @@ async function loadProfile(user) {
   const { data, error } = await supabase.from('profiles').select('id, full_name, phone, role, is_approved').eq('id', user.id).maybeSingle();
   if (error) console.warn('Profile lookup:', error.message);
   if (accountId() !== user.id) return;
+  const state=await supabase.rpc('my_provider_state');
+  if(accountId()!==user.id)return;
+  if(state.error)console.warn('Provider rights:',state.error.message);
   const metadata = user.user_metadata || {};
   currentUser = data || {
     id: user.id,
@@ -656,6 +676,8 @@ async function loadProfile(user) {
     role: metadata.role || 'driver',
     is_approved: false
   };
+  currentUser.provider_rights=state.error ? [] : normalizedRights(state.data?.specialties);
+  currentUser.active_count=state.error ? 0 : Number(state.data?.active_count||0);
   renderAccount();
   setRoleView(canUseProviderMode() ? 'provider' : 'driver');
   void refreshPrivileges();
