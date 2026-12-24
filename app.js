@@ -32,6 +32,28 @@ let requestMarkers = [];
 let toastTimer = null;
 let signupMode = false;
 let currentContactRequest = null;
+const REQUEST_REFRESH_MS = 15000;
+let requestLoadTask = null;
+let requestIdentityVersion = 0;
+let requestRefreshTimer = null;
+let requestActionBusy = 0;
+const requestCardMarkup = new WeakMap();
+
+function accountId(value = session) { return value?.user?.id ?? null; }
+
+function setSession(value) {
+  const changed = accountId(session) !== accountId(value);
+  session = value;
+  if (changed) {
+    requestIdentityVersion++;
+    currentUser = null;
+    requests = [];
+    renderAccount();
+    renderRequests();
+    renderRequestMarkers();
+  }
+  return changed;
+}
 
 function showToast(message) {
   const toast = $('#toast');
@@ -179,7 +201,7 @@ function renderAccount() {
   $('#profile-name').textContent = name;
   $('#profile-role').textContent = roleName(currentUser?.role || 'driver');
   $('#profile-phone').textContent = currentUser?.phone || 'Телефон не указан';
-  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена' : 'Демо-режим';
+  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v6' : 'Демо-режим · v6';
   $('#connection-pill i').style.background = HAS_SUPABASE ? '#53c49e' : '#f4b942';
 }
 
@@ -218,22 +240,58 @@ function updateProviderNotice() {
   }
 }
 
-async function loadRequests() {
-  if (HAS_SUPABASE && supabase) {
-    try {
-      const { data, error } = await supabase.rpc('list_requests');
-      if (error) throw error;
-      requests = data || [];
-    } catch (error) {
-      console.error(error);
-      showToast('Не удалось загрузить заявки. Проверьте SQL-схему Supabase.');
-      requests = [];
-    }
-  } else {
-    requests = getDemoRequests();
+async function loadRequests({ quiet = false } = {}) {
+  // Every explicit write/role change gets a fresh read after an outstanding
+  // background read. Timer ticks never queue another request.
+  while (requestLoadTask) {
+    if (quiet) return;
+    await requestLoadTask;
   }
-  renderRequests();
-  renderRequestMarkers();
+  const identity = requestIdentityVersion;
+  const work = (async () => {
+    try {
+      let next;
+      if (HAS_SUPABASE) {
+        if (!supabase) return;
+        const { data, error } = await supabase.rpc('list_requests');
+        if (error) throw error;
+        next = data || [];
+      } else {
+        next = getDemoRequests();
+      }
+      // Ignore any result obtained for a previous login.
+      if (identity !== requestIdentityVersion) return;
+      const changed = JSON.stringify(requests) !== JSON.stringify(next);
+      requests = next;
+      if (changed || !quiet) {
+        renderRequests();
+        renderRequestMarkers();
+      }
+    } catch (error) {
+      if (identity !== requestIdentityVersion) return;
+      console.warn('Request refresh:', error);
+      // A temporary network failure must not erase the last valid snapshot.
+      if (!quiet) showToast('Не удалось обновить заявки. Проверьте интернет и настройки Supabase.');
+    }
+  })();
+  requestLoadTask = work;
+  try { await work; }
+  finally { if (requestLoadTask === work) requestLoadTask = null; }
+}
+
+function refreshVisibleRequests() {
+  if (!HAS_SUPABASE || !supabase || !session || !currentUser ||
+      document.hidden || navigator.onLine === false || requestActionBusy) return;
+  void loadRequests({ quiet: true });
+}
+
+function startRequestRefresh() {
+  if (requestRefreshTimer !== null) return;
+  requestRefreshTimer = window.setInterval(refreshVisibleRequests, REQUEST_REFRESH_MS);
+  document.addEventListener('visibilitychange', refreshVisibleRequests);
+  window.addEventListener('focus', refreshVisibleRequests);
+  window.addEventListener('online', refreshVisibleRequests);
+  window.addEventListener('pageshow', refreshVisibleRequests);
 }
 
 function canAccept(request) {
@@ -263,7 +321,7 @@ function getRequestCard(request) {
 
   const statusClass = request.status === 'open' ? 'open' : request.status === 'completed' ? 'completed' : 'accepted';
   const mine = isOwner ? '<span class="request-time">ваша заявка</span>' : '';
-  return `<article class="request-card">
+  return `<article class="request-card" data-request-id="${escapeHtml(request.id)}">
     <div class="request-topline"><span class="request-type">${request.specialty === 'mechanic' ? '🔧' : '⚡'} ${specialtyName(request.specialty)}</span><span class="request-time">${shortTime(request.created_at)} ${mine}</span></div>
     <h3 class="request-vehicle">${escapeHtml(request.vehicle || 'Автомобиль не указан')}</h3>
     <p class="request-description">${escapeHtml(request.description || '')}</p>
@@ -286,10 +344,28 @@ function renderRequests() {
   visible.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   $('#request-count').textContent = String(visible.length);
   if (!visible.length) {
-    list.innerHTML = '<div class="empty-state"><span class="empty-icon">⌖</span><b>Пока заявок нет</b><small>Новые объявления появятся здесь</small></div>';
+    if (!list.querySelector('.empty-state')) {
+      list.innerHTML = '<div class="empty-state"><span class="empty-icon">⌖</span><b>Пока заявок нет</b><small>Новые объявления появятся здесь</small></div>';
+    }
     return;
   }
-  list.innerHTML = visible.map(getRequestCard).join('');
+  // Reuse unchanged cards. A newly arriving order must not close a contact
+  // or reset a pressed button in an unrelated card.
+  const existing = new Map([...list.querySelectorAll('.request-card')].map(card => [card.dataset.requestId, card]));
+  const keep = new Set();
+  visible.forEach((request, index) => {
+    const markup = getRequestCard(request);
+    let card = existing.get(String(request.id));
+    if (!card || requestCardMarkup.get(card) !== markup) {
+      const template = document.createElement('template');
+      template.innerHTML = markup;
+      card = template.content.firstElementChild;
+      requestCardMarkup.set(card, markup);
+    }
+    keep.add(card);
+    if (list.children[index] !== card) list.insertBefore(card, list.children[index] || null);
+  });
+  [...list.children].forEach(card => { if (!keep.has(card)) card.remove(); });
 }
 
 async function createRequest(event) {
@@ -392,7 +468,9 @@ async function showContact(id) {
   const request = requests.find((item) => item.id === id);
   if (!request) return;
   if (HAS_SUPABASE) {
+    const identity = requestIdentityVersion;
     const { data, error } = await supabase.rpc('get_counterparty_contact', { p_request_id: id });
+    if (identity !== requestIdentityVersion) return;
     if (error) return showToast(`Контакт пока недоступен: ${error.message}`);
     const contact = Array.isArray(data) ? data[0] : data;
     if (!contact?.phone) return showToast('У пользователя пока не указан телефон.');
@@ -420,6 +498,7 @@ async function loadProfile(user) {
   if (!user) { currentUser = null; renderAccount(); return; }
   const { data, error } = await supabase.from('profiles').select('id, full_name, phone, role, is_approved').eq('id', user.id).maybeSingle();
   if (error) console.warn('Profile lookup:', error.message);
+  if (accountId() !== user.id) return;
   const metadata = user.user_metadata || {};
   currentUser = data || {
     id: user.id,
@@ -486,7 +565,7 @@ async function submitAuth(event) {
         signupMode = false;
         updateAuthMode();
       } else {
-        session = data.session;
+        setSession(data.session);
         await loadProfile(data.user);
         closeAccount();
         await loadRequests();
@@ -495,7 +574,7 @@ async function submitAuth(event) {
     } else {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
-      session = data.session;
+      setSession(data.session);
       await loadProfile(data.user);
       closeAccount();
       await loadRequests();
@@ -512,7 +591,7 @@ async function logout() {
   if (HAS_SUPABASE) {
     const { error } = await supabase.auth.signOut();
     if (error) return showToast(error.message);
-    session = null;
+    setSession(null);
     currentUser = null;
   } else {
     localStorage.removeItem(DEMO_PROFILE_KEY);
@@ -521,6 +600,7 @@ async function logout() {
   renderAccount();
   setRoleView('driver');
   closeAccount();
+  await loadRequests();
   showToast('Вы вышли из профиля.');
 }
 
@@ -605,6 +685,7 @@ function wireEvents() {
     if (!button) return;
     const { action, id } = button.dataset;
     button.disabled = true;
+    requestActionBusy++;
     try {
       if (action === 'accept') await acceptRequest(id);
       else if (action === 'next-status') {
@@ -612,7 +693,7 @@ function wireEvents() {
         if (request) await changeRequestStatus(id, request.status === 'accepted' ? 'on_the_way' : 'completed');
       } else if (action === 'cancel') await cancelRequest(id);
       else if (action === 'contact') await showContact(id);
-    } finally { button.disabled = false; }
+    } finally { requestActionBusy--; button.disabled = false; }
   });
   $('#auth-switch').addEventListener('click', () => { signupMode = !signupMode; $('#auth-message').textContent = ''; updateAuthMode(); });
   $('#auth-form').addEventListener('submit', submitAuth);
@@ -634,14 +715,20 @@ async function initializeBackend() {
     supabase = createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     const { data, error } = await supabase.auth.getSession();
     if (error) throw error;
-    session = data.session;
+    setSession(data.session);
     if (session?.user) await loadProfile(session.user);
     else renderAccount();
-    supabase.auth.onAuthStateChange(async (_event, newSession) => {
-      session = newSession;
-      if (newSession?.user) await loadProfile(newSession.user);
-      else { currentUser = null; renderAccount(); }
-      await loadRequests();
+    supabase.auth.onAuthStateChange((_event, newSession) => {
+      const changed = setSession(newSession);
+      if (!changed) return;
+      const identity = requestIdentityVersion;
+      // Run database calls outside Supabase's auth callback/lock.
+      window.setTimeout(async () => {
+        if (identity !== requestIdentityVersion) return;
+        if (newSession?.user) await loadProfile(newSession.user);
+        else { renderAccount(); setRoleView('driver'); }
+        if (identity === requestIdentityVersion) await loadRequests();
+      }, 0);
     });
   } catch (error) {
     console.error(error);
@@ -658,6 +745,7 @@ async function main() {
   await initializeBackend();
   await initializeMap();
   await loadRequests();
+  startRequestRefresh();
   if (currentUser?.role && currentUser.role !== 'driver') setRoleView('provider');
   else setRoleView('driver');
   // Ask for GPS on first load; users can decline and pick a point manually.

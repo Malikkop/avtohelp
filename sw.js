@@ -1,10 +1,10 @@
-const CACHE_NAME = 'avto-help-shell-v5';
+const CACHE_NAME = 'avto-help-shell-v6';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=5',
-  './app.js?v=5',
-  './config.js?v=5',
+  './styles.css?v=6',
+  './app.js?v=6',
+  './config.js?v=6',
   './manifest.webmanifest',
   './icon.svg',
   './icon-192.png',
@@ -41,7 +41,7 @@ self.addEventListener('fetch', (event) => {
   if (isAppFile) {
     // Prefer the newest published site while online; use the cached shell offline.
     event.respondWith(
-      fetch(request).then((response) => {
+      fetch(request, { cache: 'no-cache' }).then((response) => {
         if (response && response.ok) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
@@ -50,7 +50,7 @@ self.addEventListener('fetch', (event) => {
       }).catch(async () => {
         const cache = await caches.open(CACHE_NAME);
         return (await cache.match(request))
-          || (await cache.match('./index.html'))
+          || (request.mode === 'navigate' ? await cache.match('./index.html') : null)
           || Response.error();
       })
     );
