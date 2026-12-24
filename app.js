@@ -173,19 +173,38 @@ function clearRequestMarkers() {
 
 // The server filters requests, and the UI independently suppresses stale
 // open jobs for blocked/declined masters. Accepted jobs stay in their own card.
+function canUseProviderMode() {
+  return Boolean(currentUser && ['mechanic','electrician'].includes(currentUser.role) &&
+    currentUser.is_approved === true && (!HAS_SUPABASE || session));
+}
+function syncRoleNavigation() {
+  const allowed = canUseProviderMode();
+  const providerTab = $('[data-role-view="provider"]');
+  if (providerTab) providerTab.hidden = !allowed;
+  const roleSwitch = $('#role-switch');
+  if (roleSwitch) roleSwitch.hidden = !allowed;
+  return allowed;
+}
+function hasActiveAssignment() {
+  const uid = currentUser?.id;
+  return Boolean(uid && requests.some(r => r.accepted_by === uid && ['accepted','on_the_way'].includes(r.status)));
+}
 function accountVisibleRequests() {
   if (HAS_SUPABASE && (!session || !currentUser)) return [];
   const uid = currentUser?.id || 'demo-guest';
-  const role = currentUser?.role || 'driver';
-  return requests.filter(request => {
-    if (request.status === 'cancelled') return false;
-    if (request.created_by === uid) return true;
-    if (request.accepted_by === uid && ['accepted','on_the_way','completed'].includes(request.status)) return true;
-    return request.status === 'open' && ['mechanic','electrician'].includes(role) &&
-      (!HAS_SUPABASE || currentUser.is_approved) && request.specialty === role &&
-      !(request.declined_by || []).includes(uid);
+  if (roleView !== 'provider' || !canUseProviderMode()) {
+    // The driver view is private even when used by a confirmed master.
+    return requests.filter(r => r.created_by === uid && r.status !== 'cancelled');
+  }
+  const busy = hasActiveAssignment();
+  return requests.filter(r => {
+    if (r.status === 'cancelled' || r.created_by === uid) return false;
+    if (r.accepted_by === uid && ['accepted','on_the_way','completed'].includes(r.status)) return true;
+    return !busy && r.status === 'open' && r.specialty === currentUser.role &&
+      !(r.declined_by || []).includes(uid);
   });
 }
+
 function renderRequestMarkers() {
   if (!map || !mapType) return;
   clearRequestMarkers();
@@ -230,6 +249,13 @@ function getDemoProfile() {
 }
 
 function renderAccount() {
+  if (!syncRoleNavigation() && roleView === 'provider') setRoleView('driver');
+  const approval = $('#profile-approval');
+  if (approval) {
+    const specialist = ['mechanic','electrician'].includes(currentUser?.role);
+    approval.hidden = !specialist;
+    approval.textContent = specialist ? (canUseProviderMode() ? '✓ Допуск мастера подтверждён' : 'Ожидает подтверждения администратора. Доступен только режим водителя.') : '';
+  }
   const adminEntry = $('#admin-entry');
   if (adminEntry && (!session || !currentUser)) adminEntry.hidden = true;
   const name = currentUser?.full_name || 'Гость';
@@ -239,11 +265,13 @@ function renderAccount() {
   $('#profile-name').textContent = name;
   $('#profile-role').textContent = roleName(currentUser?.role || 'driver');
   $('#profile-phone').textContent = currentUser?.phone || 'Телефон не указан';
-  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v8.1' : 'Демо-режим · v8.1';
+  $('#connection-pill span').textContent = HAS_SUPABASE ? 'Общая база подключена · v8.2' : 'Демо-режим · v8.2';
   $('#connection-pill i').style.background = HAS_SUPABASE ? '#53c49e' : '#f4b942';
 }
 
 function setRoleView(view) {
+  if (view === 'provider' && !canUseProviderMode()) view = 'driver';
+  syncRoleNavigation();
   const changed = roleView !== view;
   roleView = view;
   $$('.role-tab').forEach((button) => button.classList.toggle('is-active', button.dataset.roleView === view));
@@ -261,14 +289,6 @@ function setRoleView(view) {
     if (view === 'driver' && !map.hasLayer(selectedMarker)) selectedMarker.addTo(map);
   }
   setTimeout(() => map?.invalidateSize(), 180);
-  if (!HAS_SUPABASE && currentUser) {
-    const nextRole = view === 'driver' ? 'driver' : (currentUser.role === 'electrician' ? 'electrician' : 'mechanic');
-    if (currentUser.role !== nextRole) currentUser.id = `demo-${nextRole}`;
-    currentUser.role = nextRole;
-    currentUser.is_approved = true;
-    localStorage.setItem(DEMO_PROFILE_KEY, JSON.stringify(currentUser));
-    renderAccount();
-  }
   updateProviderNotice();
   renderRequests();
   renderRequestMarkers();
@@ -283,8 +303,10 @@ function updateProviderNotice() {
     note.innerHTML = '<b>Профиль водителя.</b><span>Чтобы принимать реальные заказы, зарегистрируйтесь как автомеханик или автоэлектрик.</span>';
   } else if (HAS_SUPABASE && !currentUser.is_approved) {
     note.innerHTML = '<b>Профиль ожидает проверки.</b><span>После подтверждения администратором вы сможете принимать заявки.</span>';
+  } else if (hasActiveAssignment()) {
+    note.innerHTML = '<b>У вас есть активный заказ.</b><span>Завершите текущий заказ или нажмите «Не договорились». После этого появятся новые заявки.</span>';
   } else {
-    note.innerHTML = `<b>Вы работаете как: ${escapeHtml(roleName(currentUser.role))}.</b><span>Коснитесь свободной заявки на карте: примите её или откажитесь. Принятые заказы остаются в вашем списке.</span>`;
+    note.innerHTML = `<b>Вы работаете как: ${escapeHtml(roleName(currentUser.role))}.</b><span>Коснитесь свободной заявки на карте: примите её или откажитесь. Можно выполнять только один заказ за раз.</span>`;
   }
 }
 
@@ -347,6 +369,7 @@ async function refreshPrivileges() {
         if (identity !== requestIdentityVersion || currentUser?.id !== user.id) return;
         if (!result.error && result.data && currentUser.is_approved !== result.data.is_approved) {
           currentUser.is_approved = result.data.is_approved;
+          renderAccount();
           updateProviderNotice();
           renderRequests();
           renderRequestMarkers();
@@ -374,6 +397,7 @@ function startRequestRefresh() {
 }
 
 function canAccept(request) {
+  if (roleView !== 'provider' || !canUseProviderMode() || hasActiveAssignment()) return false;
   if (request.status !== 'open' || (request.declined_by || []).includes(currentUser?.id)) return false;
   if (currentUser && request.created_by === currentUser.id) return false;
   if (HAS_SUPABASE) return Boolean(session && currentUser && currentUser.is_approved && currentUser.role === request.specialty);
@@ -387,9 +411,9 @@ function getRequestCard(request) {
   if (canAccept(request)) {
     action = `<div class="action-group"><button class="small-action" data-action="accept" data-id="${escapeHtml(request.id)}" type="button">Принять заказ</button><button class="small-action secondary" data-action="decline" data-id="${escapeHtml(request.id)}" type="button">Отказаться</button></div>`;
   } else if (request.status === 'accepted' && isAcceptedProvider) {
-    action = `<div class="action-group"><button class="small-action secondary" data-action="contact" data-id="${escapeHtml(request.id)}" type="button">Телефон клиента</button><button class="small-action" data-action="next-status" data-id="${escapeHtml(request.id)}" type="button">В пути</button><button class="small-action secondary" data-action="release" data-id="${escapeHtml(request.id)}" type="button">Не договорились</button></div>`;
+    action = `<div class="action-group"><button class="small-action secondary" data-action="contact" data-id="${escapeHtml(request.id)}" type="button">Телефон клиента</button><button class="small-action" data-action="next-status" data-id="${escapeHtml(request.id)}" type="button">В пути</button><button class="small-action" data-action="finish" data-id="${escapeHtml(request.id)}" type="button">Завершить</button><button class="small-action secondary" data-action="release" data-id="${escapeHtml(request.id)}" type="button">Не договорились</button></div>`;
   } else if (request.status === 'on_the_way' && isAcceptedProvider) {
-    action = `<div class="action-group"><button class="small-action secondary" data-action="contact" data-id="${escapeHtml(request.id)}" type="button">Телефон клиента</button><button class="small-action" data-action="next-status" data-id="${escapeHtml(request.id)}" type="button">Завершить</button><button class="small-action secondary" data-action="release" data-id="${escapeHtml(request.id)}" type="button">Не договорились</button></div>`;
+    action = `<div class="action-group"><button class="small-action secondary" data-action="contact" data-id="${escapeHtml(request.id)}" type="button">Телефон клиента</button><button class="small-action" data-action="finish" data-id="${escapeHtml(request.id)}" type="button">Завершить</button><button class="small-action secondary" data-action="release" data-id="${escapeHtml(request.id)}" type="button">Не договорились</button></div>`;
   } else if (request.status === 'open' && isOwner) {
     action = `<button class="small-action secondary" data-action="cancel" data-id="${escapeHtml(request.id)}" type="button">Отменить</button>`;
   } else if (request.status === 'accepted' && isOwner) {
@@ -411,6 +435,7 @@ function getRequestCard(request) {
 }
 
 function renderRequests() {
+  updateProviderNotice();
   const list = $('#requests-list');
   let visible = accountVisibleRequests();
   const sheet = $('.side-column');
@@ -465,8 +490,8 @@ async function createRequest(event) {
     openAccount();
     return showToast('Для публикации заявки войдите в аккаунт.');
   }
-  if (HAS_SUPABASE && currentUser?.role !== 'driver') {
-    return showToast('Создавать заявки может профиль водителя.');
+  if (roleView !== 'driver' || (HAS_SUPABASE && !currentUser)) {
+    return showToast('Создавать свои заявки можно в режиме водителя.');
   }
   const payload = {
     specialty,
@@ -551,7 +576,7 @@ async function declineRequest(id) {
 
 async function releaseRequest(id) {
   const request=requests.find(item=>item.id===id && item.accepted_by===currentUser?.id && ['accepted','on_the_way'].includes(item.status));
-  if (!request) return showToast('Заказ уже недоступен.');
+  if (!request || roleView !== 'provider' || !canUseProviderMode()) return showToast('Заказ уже недоступен.');
   if (!confirm('Не договорились с клиентом? Заказ вернётся в общий список других мастеров и больше не будет показываться вам.')) return;
   const identity = requestIdentityVersion;
   if(HAS_SUPABASE){
@@ -632,7 +657,7 @@ async function loadProfile(user) {
     is_approved: false
   };
   renderAccount();
-  setRoleView(currentUser.role === 'driver' ? 'driver' : 'provider');
+  setRoleView(canUseProviderMode() ? 'provider' : 'driver');
   void refreshPrivileges();
 }
 
@@ -798,9 +823,12 @@ async function handleRequestAction(button) {
     if(action==='accept') await acceptRequest(id);
     else if(action==='decline') await declineRequest(id);
     else if(action==='release') await releaseRequest(id);
+    else if(action==='finish') {
+      if (roleView==='provider' && canUseProviderMode() && confirm('Завершить этот заказ?')) await changeRequestStatus(id,'completed');
+    }
     else if(action==='next-status'){
       const request=requests.find(item=>item.id===id);
-      if(request)await changeRequestStatus(id,request.status==='accepted'?'on_the_way':'completed');
+      if(request && roleView==='provider' && canUseProviderMode())await changeRequestStatus(id,request.status==='accepted'?'on_the_way':'completed');
     }else if(action==='cancel')await cancelRequest(id);
     else if(action==='contact')await showContact(id);
     else if(action==='locate-order'){
@@ -883,8 +911,7 @@ async function main() {
   await initializeMap();
   await loadRequests();
   startRequestRefresh();
-  if (currentUser?.role && currentUser.role !== 'driver') setRoleView('provider');
-  else setRoleView('driver');
+  setRoleView(canUseProviderMode() ? 'provider' : 'driver');
   // Ask for GPS on first load; users can decline and pick a point manually.
   locateUser(true);
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
